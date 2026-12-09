@@ -41,7 +41,7 @@ The detector score is a routing gate, not calibrated confidence. There is no
 separate view classifier and no landmark-based region search.
 
 **Full spine** (`backend/models/full_spine.py`) reuses the same boxes. The
-anatomical cervical HRNET reads four square crops around the cervical box (1.3×
+anatomical cervical HRNET reads four square crops around the cervical box (1.4×
 its longer side, small shifts), and the lumbar HRNET reads the seven shifted and
 scaled crops around the lumbar box framed with the BUU-LSPINE margins (0.45 box
 heights each side, 0.256 above, 0.498 below; each crop then extended 15% upward).

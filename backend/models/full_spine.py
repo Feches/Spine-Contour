@@ -28,7 +28,7 @@ MODEL_NAME = "dual_hrnet"
 MIN_SUPPORT = 2
 CONSENSUS_RADIUS = .75  # in local body/endplate widths; not physical units
 # The detector's cervical box often stops at C6/C7; frame it with extra context.
-CERVICAL_CONTEXT = 1.3
+CERVICAL_CONTEXT = 1.4
 # Lumbar crops are framed the way the BUU-LSPINE training films were.
 LUMBAR_FRAMING = {"side": .45, "top": .256, "bottom": .498}
 

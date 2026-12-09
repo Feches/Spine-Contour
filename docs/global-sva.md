@@ -53,7 +53,7 @@ available `femoral_circles`, `hip_midpoint` and `l1_center`. Measurements includ
 The same combined contract is used by `/measure`, persistence and export.
 
 The anatomical cervical HRNET reads four square crops around the region detector's
-cervical box (1.3× its longer side, small shifts). The lumbar HRNET reads seven
+cervical box (1.4× its longer side, small shifts). The lumbar HRNET reads seven
 translated and scaled crops around the detector's lumbar box (BUU-LSPINE margins,
 each extended 15% upward), and the femoral U-Net starts from a crop framed on the
 accepted S1 endplate. Repeated source crops are deduplicated, and agreement selects
