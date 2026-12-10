@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.9.1
+
+- **Fine-tuned landmark models (PR #91).** The lumbar HRNet, the default reader of the vertebrae on lumbar films and of
+  the lumbar spine on full-spine films, and the anatomical cervical HRNet, which reads cervical films and the neck on
+  full-spine films, carry new fine-tuned weights, trained from the ones 1.9.0 ships; their formats are unchanged. A new
+  run may place landmarks, and so measure, differently from 1.9.0. PR #91 gives no accuracy figures for either model,
+  and the validation results stored in the new lumbar checkpoint are copied from the previous checkpoint, not measured
+  on the new weights.
+- The backend test that pins the shipped lumbar checkpoint now expects its epoch, 12.
+
+[Release notes](docs/releases/1.9.1.md)
+
 ## 1.9.0
 
 - **A fine-tuned region detector (PR #89).** The two-class detector that Auto detect runs on every film (cervical and
