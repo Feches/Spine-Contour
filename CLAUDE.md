@@ -1,6 +1,18 @@
 # Spine Contour
 
-**2026-11-17 release 1.8.0 (flags on films, with PR #85 and PR #86; the release commit is on the branch):** on the owner's
+**2026-12-10 release 1.9.0 (PR #89, the fine-tuned region detector and a wider neck crop; release PR open, not
+merged):** branch `ccr-88de433a-g0oqe2` restarted from `main` @ `5df84e0` (v1.8.0), with PR #89's single commit
+`7304e6f` (from `mjayasur/Spine-Contour-region-research` `region-detector-finetune`) merged in unchanged by a merge
+commit, then the 1.9.0 release commit. PR #89 replaces `backend/onnx/crop_detector.onnx`, the two-class YOLO26-s that
+since 1.7.0 routes every Auto detect film and frames the full-spine crops, with fine-tuned weights (same size and
+format; `crop_detector.json` unchanged), now tracked in Git LFS (`.gitattributes`; the old 38 MB plain blob stays in
+history), and widens `full_spine.CERVICAL_CONTEXT` from 1.3 to 1.4 (the four square neck crops of `cervical_windows`).
+The PR carries no training notes, routing accuracy or measurement comparison; the release note says so, and the README's
+accuracy figures predate this detector. The merged tree equals PR #89's head (its Windows and macOS checks passed). Unit
+1328/1328 (no desktop change). Not run here: backend pytest, the smoke suites, anything on real films. Merging the
+release PR to `main` with a merge commit publishes v1.9.0 and marks PR #89 merged.
+
+**2026-11-17 release 1.8.0 (flags on films, with PR #85 and PR #86; RELEASED as v1.8.0: PR #88, merge `5df84e0`):** on the owner's
 instruction ("make a pull request and combine the other pull requests 86 and 85") the flags branch `claude/study-flags`
 (next paragraph; tip `8d2923d` before this) took Michael's two open pull requests by merge commits, so merging the release
 PR marks both merged: PR #85 (`mjayasur/claude/readme-refresh`, head `6e50273`, the README rewrite; one conflict, the old
