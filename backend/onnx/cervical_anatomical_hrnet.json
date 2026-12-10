@@ -2,8 +2,8 @@
   "kind": "cervical_anatomical_hrnet",
   "precision": "float32",
   "model": "cervical_anatomical_hrnet",
-  "onnx_sha256": "3d74f1a527df3034ecb9c0eba6e8323b69fbd86842ea3bafb76fe728c92a9e5d",
-  "checkpoint_sha256": "f2bb9e48edf2bd27b5a9727af382d5446e5ab5c5eb2a81f97ddce72878537053",
+  "onnx_sha256": "2147a42b3ef5fafcb8a246251337be77413076842c75ba5d7c8739026448acdc",
+  "checkpoint_sha256": "5222c134df4a97e274ac00173bcec572d2abd5d3cda963ae6200b992567e6dda",
   "checkpoint_epoch": 16,
   "keypoints": [
     "C2_centroid",
@@ -47,15 +47,27 @@
   "orientation_semantics": "anatomical channel identity, preserved under mirroring",
   "checks": [
     {
-      "image_sha256": "eeedeea97c159f1d7db566889207790311337d3fa1d34b7e74a295dcd05e9e69",
+      "image_sha256": "04cd11446941f84dd54fbbe5c483335243c70f16ef5c60598a145f7e5f5aece0",
       "mirrored": false,
-      "max_absolute_heatmap_error": 9.5367431640625e-07,
+      "max_absolute_heatmap_error": 3.5762786865234375e-07,
       "decoded_points_equal": true
     },
     {
-      "image_sha256": "eeedeea97c159f1d7db566889207790311337d3fa1d34b7e74a295dcd05e9e69",
+      "image_sha256": "04cd11446941f84dd54fbbe5c483335243c70f16ef5c60598a145f7e5f5aece0",
       "mirrored": true,
-      "max_absolute_heatmap_error": 1.8477439880371094e-06,
+      "max_absolute_heatmap_error": 4.172325134277344e-07,
+      "decoded_points_equal": true
+    },
+    {
+      "image_sha256": "b4c5f0aa92abdaa41009c8cd29b686776b6465149c2c7652dc30087fd7db7f7f",
+      "mirrored": false,
+      "max_absolute_heatmap_error": 5.364418029785156e-07,
+      "decoded_points_equal": true
+    },
+    {
+      "image_sha256": "b4c5f0aa92abdaa41009c8cd29b686776b6465149c2c7652dc30087fd7db7f7f",
+      "mirrored": true,
+      "max_absolute_heatmap_error": 2.980232238769531e-07,
       "decoded_points_equal": true
     }
   ]
