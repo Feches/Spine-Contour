@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.0
+
+- **A fine-tuned region detector (PR #89).** The two-class detector that Auto detect runs on every film (cervical and
+  lumbar boxes: both read as full spine, one as that region, neither asks) carries fine-tuned weights, trained from the
+  bundled ones; its format and its score threshold are unchanged. Its boxes also frame the full-spine crops, so a new
+  run may route a film or place its crops differently from 1.8.0. PR #89 gives no training notes, routing accuracy or
+  measurement comparison for it.
+- **A wider neck crop on full-spine films.** The four square cervical crops around the detector's neck box are 1.4 times
+  its longer side, instead of 1.3.
+- The detector file is now stored in Git LFS.
+
+[Release notes](docs/releases/1.9.0.md)
+
 ## 1.8.0
 
 - **Flags on films.** A film carries short labels of your own (1 to 40 characters, up to 20 per film). Set them in the

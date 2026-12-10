@@ -259,9 +259,9 @@ vertebral bodies have two, and the choice applies to the next run:
 Each study's Analysis header names the model that produced the numbers on screen, and the saved result records it, so a
 library measured with both can still be told apart.
 
-The trained models run locally through **ONNX Runtime** with float32 weights; no quantization is applied. The HRNet
-landmark model, the S1 detector and the anatomical cervical HRNet carry fine-tuned weights, and the anatomical cervical
-HRNet also reads the neck on full-spine films. The U-Net vertebral model and the femoral U-Net keep their original
+The trained models run locally through **ONNX Runtime** with float32 weights; no quantization is applied. The region
+detector, the HRNet landmark model, the S1 detector and the anatomical cervical HRNet carry fine-tuned weights, and the
+anatomical cervical HRNet also reads the neck on full-spine films. The U-Net vertebral model and the femoral U-Net keep their original
 weights.
 
 **Settings → Processing → Crop localizer** is On by default. For **lumbar-only images** already framed around the
