@@ -1,7 +1,22 @@
 # Spine Contour
 
-**2026-12-10 release 1.9.0 (PR #89, the fine-tuned region detector and a wider neck crop; release PR open, not
-merged):** branch `ccr-88de433a-g0oqe2` restarted from `main` @ `5df84e0` (v1.8.0), with PR #89's single commit
+**2026-12-10 release 1.9.1 (PR #91, fine-tuned lumbar and cervical landmark models; release PR open, not merged):**
+branch `ccr-88de433a-g0oqe2` restarted from `main` @ `baecedb` (v1.9.0), with PR #91's single commit `921de56` (from
+`mjayasur/Spine-Contour-region-research` `hrnet-finetune`) merged in unchanged by a merge commit, then `7b2c566` (a test
+fix) and the 1.9.1 release commit. PR #91 swaps `backend/weights/hrnet_landmarks.pt` (`2cc7f79…` -> `d5a0cb9…`) and
+`backend/onnx/cervical_anatomical_hrnet.onnx` with its sidecar (checkpoint `f2bb9e48…` -> `5222c134…`, still labelled
+epoch 16, four export parity checks); no code changes. Both CI jobs failed on
+`test_checkpoint.py::test_hrnet_landmark_checkpoint_loads_and_emits_twenty_two_heatmaps`, which pins the checkpoint's
+`epoch` (1, now 12) after the model had loaded; `7b2c566` updates it. Read without torch (a restricted unpickler,
+nothing executed), the new lumbar checkpoint's `finetune_config` says: initialised from `2cc7f79…`, 16 epochs, lr 1e-5,
+sampling 40% original, 22% annotated lumbar, 22% annotated full-spine, 16% Astra pseudo-labels, no selection rule; its
+`validation` block and `val_px` are byte-identical to the previous checkpoint's (copied, not re-measured), so the test's
+`misses == 0` assertion checks copied numbers. The PR gives no accuracy figures; the release note says all of this. Unit
+1328/1328 (no desktop change). Not run here: backend pytest (no torch in this container), the smoke suites, anything on
+real films. Merging the release PR to `main` with a merge commit publishes v1.9.1 and marks PR #91 merged.
+
+**2026-12-10 release 1.9.0 (PR #89, the fine-tuned region detector and a wider neck crop; RELEASED as v1.9.0: PR #90,
+merge `baecedb`):** branch `ccr-88de433a-g0oqe2` restarted from `main` @ `5df84e0` (v1.8.0), with PR #89's single commit
 `7304e6f` (from `mjayasur/Spine-Contour-region-research` `region-detector-finetune`) merged in unchanged by a merge
 commit, then the 1.9.0 release commit. PR #89 replaces `backend/onnx/crop_detector.onnx`, the two-class YOLO26-s that
 since 1.7.0 routes every Auto detect film and frames the full-spine crops, with fine-tuned weights (same size and

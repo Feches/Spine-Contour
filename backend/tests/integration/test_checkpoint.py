@@ -56,5 +56,5 @@ def test_hrnet_landmark_checkpoint_loads_and_emits_twenty_two_heatmaps():
     assert output.shape == (1, 22, 16, 16)
     assert checkpoint["backbone"] == "hrnet_w32"
     assert checkpoint["stride"] == 4
-    assert checkpoint["epoch"] == 1
+    assert checkpoint["epoch"] == 12
     assert checkpoint["validation"]["original/full"]["misses"] == 0
