@@ -139,18 +139,35 @@ const outcome = (promise) => promise.then((value) => ({ value }), (error) => ({ 
   - `chunked`: 200, `{"a":` then `1}` in two writes 20 ms apart, no content-length;
   - `hang`: never answers;
   - `hangbody`: 200 with `content-length: 100`, writes `{"a":`, then stalls;
-  - `reset`: 200 with `content-length: 100`, writes `{"a":`, then `res.socket.destroy()`;
-  - `e500reset`: 500 with `content-length: 100`, writes `{"detail":`, then `res.socket.destroy()`;
+  - `e500hang`: 500 with `content-length: 100`, writes `{"detail":`, then stalls;
+  - `reset`: once the request body is read, 200 with `content-length: 100`, then
+    `res.write('{"a":', () => res.socket.destroy())`;
+  - `e500reset`: the same with 500 and `{"detail":`.
+    Destroy in the write's callback: Node's server holds a response's first write until the next tick, so a
+    `destroy()` straight after `write()` drops the headers and the client sees a reset before any response, which tests
+    nothing the route names (plan review, 2026-12-16);
   - `resetnohead`: `req.socket.destroy()` at once;
   - `echo`: 200, `{"method":…, "headers":…, "body":…}` from the request it read.
 
 ```js
+// What 1.10.0's handler itself gives on the routes whose wording the design pins: a route that stops testing what it
+// names (a reset that lands before the headers, say) fails here instead of passing quietly.
+const PINNED = {
+  hang: { name: 'TimeoutError', message: 'The operation was aborted due to timeout' },
+  hangbody: { name: 'TimeoutError', message: 'The operation was aborted due to timeout' },
+  e500hang: { name: 'Error', message: 'Measurement update failed with status 500.' },
+  reset: { name: 'TypeError', message: 'terminated' },
+  e500reset: { name: 'Error', message: 'Measurement update failed with status 500.' },
+  resetnohead: { name: 'TypeError', message: 'fetch failed' },
+};
+
 test('measureGeometry matches 1.10.0\'s handler on every route', async () => {
   const geometry = { vertebrae: { L1: { superior: [[1, 2], [3, 4]] } }, note: 'é' };
   for (const route of ['ok', 'e422', 'e422arr', 'e500', 'badjson', 'empty', 'bom', 'chunked', 'hang', 'hangbody',
-    'reset', 'e500reset', 'resetnohead']) {
+    'e500hang', 'reset', 'e500reset', 'resetnohead']) {
     const baseUrl = `${origin}/${route}`;
     const expected = await outcome(reference(baseUrl, geometry, 150));
+    if (PINNED[route]) assert.deepEqual(expected, PINNED[route], `${route}: the reference itself`);
     const actual = await outcome(measureGeometry({ baseUrl, geometry, timeoutMs: 150 }));
     assert.deepEqual(actual, expected, route);
   }
@@ -180,10 +197,10 @@ test('the request is a JSON POST of the geometry, sent on a fresh connection', a
 });
 ```
 
-  Expected outcomes the parity test will confirm (they are 1.10.0's): `hang` and `hangbody` reject
-  `TimeoutError: The operation was aborted due to timeout`; `reset` rejects `TypeError: terminated`; `e500reset`
-  rejects `Error: Measurement update failed with status 500.`; `resetnohead` rejects `TypeError: fetch failed`;
-  `badjson` and `empty` reject the same `SyntaxError` message; `bom` resolves `{ ok: true }`.
+  Expected outcomes (1.10.0's, checked on this workstation by the plan review): the six in `PINNED`; `e422` rejects
+  `x`; `e422arr` rejects `[object Object]`; `e500` rejects the status sentence; `badjson` and `empty` each reject with
+  `JSON.parse`'s own `SyntaxError` (two different messages, each matching the reference); `bom` resolves `{ ok: true }`;
+  `chunked` resolves `{ a: 1 }`.
 
 - [ ] **Step 2: Run the tests to verify they fail.**
   Run: `node --test test/measure-client.test.js`
@@ -196,11 +213,14 @@ test('the request is a JSON POST of the geometry, sent on a fresh connection', a
   - `const signal = AbortSignal.timeout(timeoutMs)`; on its `abort`, destroy the request. Remove the listener when
     the call settles. Classify by `signal.aborted`, never by error name.
   - Collect the body as Buffers; decode once with `new TextDecoder('utf-8').decode(Buffer.concat(chunks))`.
-  - Rejections, in 1.10.0's words: the signal fired (before the headers or during the body) → `signal.reason`; any
-    request error before a response → `new TypeError('fetch failed')`; status 200–299 with a body error →
-    `new TypeError('terminated')`, else `JSON.parse(text)` (a `SyntaxError` passes through); any other status → read
-    and parse the body, any failure there (the signal included) gives `{}`, then
-    `new Error(body.detail || \`Measurement update failed with status ${status}.\`)`.
+  - Rejections, in 1.10.0's words:
+    - the signal fired before the headers, or during the body of a 200–299 response → `signal.reason`;
+    - any request error before a response → `new TypeError('fetch failed')`;
+    - status 200–299 with a body error → `new TypeError('terminated')`, else `JSON.parse(text)` (a `SyntaxError`
+      passes through);
+    - any other status → read and parse the body; any failure there, the signal firing included, gives `{}` (the
+      abort still destroys the request but does not reject with `signal.reason`), then
+      `new Error(body.detail || \`Measurement update failed with status ${status}.\`)`.
   - Export `measureGeometry` and `MEASURE_TIMEOUT_MS` beside the existing three.
 
 - [ ] **Step 4: Point main.js's handler at it.** Keep the not-ready check (`The bundled backend is not ready.`), then
@@ -211,7 +231,7 @@ test('the request is a JSON POST of the geometry, sent on a fresh connection', a
 
 - [ ] **Step 5: Run the tests.**
   Run: `node --test test/measure-client.test.js test/main-process-syntax.test.js test/processing.test.js`
-  Expected: PASS. Then `node --test test/*.test.js`: Expected: PASS, 1533 + 4.
+  Expected: PASS. Then `node --test test/*.test.js`: Expected: PASS, 1537 (1533 + 4).
 
 - [ ] **Step 6: Commit.** `git add -- backend-client.cjs main.js test/measure-client.test.js` and commit
   `feat: measure through node:http, with 1.10.0's error wording`.
@@ -282,7 +302,7 @@ test('decodeStoredImages rejects when the image or the mask is missing', async (
 
 ```js
 test('storedImageFacts creates only imageFacts\' own canvas', async (t) => {
-  const id = 'SP-9176';
+  const id = 'SP-9181';
   const { bridge } = makeBridge({ sidecar: SIDECAR });
   await harness(t, bridge, [segmented(id, lumbar(), { predictionId: 'p1' })], async ({ bitmaps }) => {
     const create = globalThis.document.createElement;
@@ -295,7 +315,8 @@ test('storedImageFacts creates only imageFacts\' own canvas', async (t) => {
 });
 ```
 
-  (`SP-9176` is free in the file's SP-9150..SP-9199 range; pick another free one if a later edit took it.)
+  (`SP-9181` is the first free id in the file's SP-9150..SP-9199 range: SP-9150..SP-9180 and SP-9199 are taken, and the
+  file's header says no two tests share one.)
 
 - [ ] **Step 2: Run the tests to verify they fail.**
   Run: `node --test test/stored-images.test.js test/hand-work-run.test.js`
@@ -510,21 +531,33 @@ test('barOnlyChange is false while a header menu is open', () => {
   reads `promptText(bundle, { merge: 24 })`.
 
 - [ ] **Step 4: f4–f6, the prompt redraws only the bar.** With the prompt up, attach a MutationObserver on
-  `.studies-table-host` (childList, subtree) and keep the `.studies-table` node and its first row. For each case below,
-  check after it: zero mutations recorded, and `.studies-table` and its first row are the same nodes.
-  - f4a: a trusted CDP mouse click (`cdp.rect` of the control's `<label>`, then `cdp.click`) on each of
-    `import-levels`, `import-marks`, `import-comments`, `import-flags`, `import-models`, twice: after the first the box
-    reads toggled, after the second as it started and the prompt text equals the original; focus is on the box after
-    each.
+  `.studies-table-host` (childList, subtree) and keep the `.studies-table` node and its first row as the baseline. For
+  each case below, check after it: zero mutations recorded, and `.studies-table` and its first row are the baseline
+  nodes. A native checkbox toggles itself on a click with or without a redraw, so every box check also proves the bar
+  was redrawn: before each press keep the box's `<input>` node, and after it require that the `<input>` now in the bar
+  is a different node.
+  - f4a: a trusted CDP mouse click on the `<label>` of each of `import-levels`, `import-marks`, `import-comments`,
+    `import-flags`, `import-models`, twice. Read the label's `cdp.rect` again before every click: the prompt's text can
+    wrap and move the boxes. After each click: the `<input>` is a new node, its `checked` is toggled, it has focus, and
+    the prompt text is the re-plan's. With this bundle, unticking Review marks turns all 24 into `already in the
+    library` skips: the prompt reads `Nothing to import: already in the library: ` followed by the 24 file names, and
+    Import is disabled. Every other box leaves the text at `promptText(bundle, { merge: 24 })`. After the second click
+    the box is as it started, the text equals the original and Import is enabled.
   - f4b: a CDP click on `import-conflict-library`, `import-conflict-bundle`, `import-conflict-newer`: each reads
     pressed alone (`aria-pressed`), focus on it, the prompt text unchanged (this bundle has no conflicts).
-  - f4c: with focus on `import-marks`, `cdp.key(' ', { typed: true })` twice: toggled, then back.
-  - f4d: set `.studies-table`'s `scrollLeft` to its maximum, click `import-comments`' label twice: `scrollLeft`
-    unchanged.
+  - f4c: with focus on `import-marks`, `cdp.key(' ', { typed: true })` twice: each time a new `<input>` node with
+    `checked` toggled and focus on it; after the second, as it started.
+  - f4d: the default 1600 px window is wide enough for every Find column, so the table cannot scroll sideways there.
+    Set the viewport to 1180 x 1100 (`cdp.send('Emulation.setDeviceMetricsOverride', …)`, as smoke-studies 19.10 does;
+    collapse the sidebar with `navCollapsed: true` if the table still fits). Precondition: `scrollWidth > clientWidth`,
+    and after setting `scrollLeft` to `scrollWidth` it reads above 0. Click `import-comments`' label twice (its rect
+    read after the resize): `scrollLeft` unchanged, zero mutations. Then put back 1600 x 1100 and the sidebar.
   - f5: a CDP click on Cancel (`import-cancel`): the prompt is gone, `[data-find-key="import-bundle"]` is enabled and
     focused.
-  - f6: open the prompt again (`importFrom`, then re-attach the observer), CDP-click the Parameters tab, then the Find
-    tab: the prompt is withdrawn and the normal bar shows (`[data-find-key="export-bundle"]` present, no prompt text).
+  - f6: open the prompt again with `importFrom` (which replaces the table twice, as f3 counts), then take the new
+    `.studies-table` and its first row as the baseline and re-attach the observer. CDP-click the Parameters tab, then
+    the Find tab: the prompt is withdrawn and the normal bar shows (`[data-find-key="export-bundle"]` present, no prompt
+    text), with zero mutations.
 
 - [ ] **Step 5: f7, the import.** Open the prompt again. Attach the `.studies-table-host` childList observer counting
   added `.studies-table` nodes, and `watchProgress()`, before `confirm()`. Time from the call to the toast. Check:
@@ -535,26 +568,50 @@ test('barOnlyChange is false while a header menu is open', () => {
   - the 24 studies read Reviewed again. Log the time.
   The count of 3 assumes no level editor, measurement draft or film window names a phase-f film when Import is
   pressed: each would notify the store in step 6 after `importProgress` became null and add one rebuild, as it does in
-  1.10.0. Check that precondition before `confirm()`.
+  1.10.0. Check that precondition before `confirm()`. These merges make no /measure call, so the measuring pass paints
+  synchronously and the watcher may record `Merging 24 of 24…` several times; the checks above allow that.
 
-- [ ] **Step 6: f8, leaving the screen mid-import** (Review Focus 2). `unmerge()` again; open the prompt; start
-  `m.confirmImport()` without awaiting it (keep the promise on `window.__bundle`); wait for the first count text; set
-  the store's screen to Calibration; wait 200 ms; `findTab()`. Check: the promise resolves, the toast is
-  `Imported 0 studies, merged 24, skipped 0`, `cdp.errors` gained nothing, any count text recorded after the return
-  matches the f7 pattern, and the 24 studies read Reviewed.
+- [ ] **Step 6: f8, leaving the screen mid-import** (Review Focus 2). Phase f's merges make no /measure call, so the
+  measuring pass runs without yielding and the whole import can end within a few hundred milliseconds; a wait between
+  leaving and returning would let it finish first and the check would prove nothing. So: `unmerge()` again; open the
+  prompt; `watchProgress()`; then, in ONE evaluate:
+
+```js
+const p = m.confirmImport();
+window.__bundle.importing = p;
+store.setState({ screen: 'calibration' });
+await new Promise((resolve) => setTimeout(resolve, 0));
+const busy = store.getState().flagsBusy;
+store.setState({ screen: 'studies', studiesTab: 'find' });
+const shown = document.querySelector('[data-find-key="import-progress"] .studies-progress-text')?.textContent ?? null;
+return { busy, shown };
+```
+
+  (Use the calibration screen's real store name; if the router places the screen after the notification rather than
+  inside it, poll for `shown` for up to 1 s while `flagsBusy` is still `'import'`.) Check:
+  - `busy === 'import'`: the import was still running when the screen came back (if not, the case did not run, and
+    the check fails rather than passing empty);
+  - `shown` matches `/^(Merging|Writing) \d+ of 24…$/`: the fresh screen shows the current count;
+  - after awaiting `window.__bundle.importing`: the toast is `Imported 0 studies, merged 24, skipped 0`, `cdp.errors`
+    gained nothing, every count text recorded matches the f7 pattern, and the 24 studies read Reviewed.
 
 - [ ] **Step 7: Cleanup and the README.** Phase f removes its own studies, sidecars, records, films and bundles in a
   `finally`, as phases d and e do. Add `f` to the phase switch, the header comment and the README's run sequence and
   phase list (with its check count).
 
-- [ ] **Step 8: Run every suite the change touches**, each as its README section gives it, and record the counts in the
-  Ledger:
+- [ ] **Step 8: Run every existing smoke suite** that runs on synthetic films, each as `tools/smoke/README.md` gives it
+  (the design: "Every existing smoke suite passes"). Every /measure caller now goes through `measureGeometry`, and every
+  viewer restore through the new `bitmapFromBase64`. At least:
   - `smoke-bundle.mjs` phases a, b, c, d, e and f;
-  - `smoke-resegment.mjs` (re-runs measure through the new handler);
-  - `smoke-levels.mjs` (the level editor's measure queue);
-  - `smoke-studies.mjs` and `smoke-reviewer.mjs`;
+  - `smoke-resegment.mjs` (re-runs), `smoke-levels.mjs` (the level editor's measure queue);
+  - `smoke-studies.mjs`, `smoke-reviewer.mjs` (the key's last two slots);
+  - `smoke-persist.mjs`, `smoke-region-change.mjs`, `smoke-disc-heights.mjs`, `smoke-global-sva.mjs`,
+    `smoke-femoral-confidence.mjs`, `smoke-partial-segmentation.mjs`, `smoke-workspace.mjs`, `smoke-parameters.mjs`,
+    `smoke-landing.mjs`;
   - `node --test test/*.test.js`.
-  Expected: every check passes.
+  Expected: every check passes. Record a table in the Ledger: each suite with its count, or "not run" and why (a suite
+  that needs real films, a GPU or a model graph, such as `smoke-processing.mjs`, `smoke-real-full-spine.mjs` or
+  `smoke-parity.mjs`; a suite the README marks superseded or parked). Task 7's release notes repeat it.
 
 - [ ] **Step 9: Commit.** `git add -- tools/smoke/smoke-bundle.mjs tools/smoke/README.md` and commit
   `test: smoke phase f for the faster import`.
@@ -566,20 +623,25 @@ test('barOnlyChange is false while a header menu is open', () => {
 No code changes. Results go in the Ledger. DOM, store and file reads only; no screenshot.
 
 - [ ] **Step 1: Copy A, the Dec 15 export.** Copy `%TEMP%\spine-contour-gate-retest` to a fresh
-  `%TEMP%\spine-contour-speed-gate-a`. Launch this worktree's app on it with `tools/smoke/launch.mjs`
-  (`SPINE_CONTOUR_USER_DATA` set). With the Find list on screen, `importBundleFrom` the Dec 15 export
-  (`%USERPROFILE%\Downloads\spine-contour-export-2026-12-15-1657`), tick Model results from the bundle and press keep
-  the bundle's in the prompt, and time `confirmImport` from the call to the closing toast. Quit.
-  Expected: under 45 s; the toast is the one the 1.10.0 profiling run recorded.
+  `%TEMP%\spine-contour-speed-gate-a`. Launch this worktree's app on it with
+  `SMOKE_KEEP_PROFILE=1 SPINE_CONTOUR_USER_DATA=<copy A> SPINE_CONTOUR_PYTHON=<the main checkout's venv python> node tools/smoke/launch.mjs`.
+  Without `SMOKE_KEEP_PROFILE=1` the launcher deletes the user-data folder first and the import would add films to an
+  empty library. Before importing, check by a store read that the library holds the copy's 2300 studies. With the Find
+  list on screen, `importBundleFrom` the Dec 15 export (`%USERPROFILE%\Downloads\spine-contour-export-2026-12-15-1657`),
+  tick Model results from the bundle and press keep the bundle's in the prompt, and time `confirmImport` from the call
+  to the closing toast. Quit.
+  Expected: under 45 s; the toast reads exactly `Imported 0 studies, merged 562, flagged 59, skipped 0`, as in the
+  1.10.0 profiling run.
 
 - [ ] **Step 2: Compare A with 1.10.0's result** in `%TEMP%\spine-contour-speed-profile`: every study in studies.json
   equal, all 562 annotation files byte-equal, all 2165 stored results byte-equal, no backup left aside.
   Expected: identical.
 
-- [ ] **Step 3: Copies B and C, the Dec 4 bundle with the defaults.** Two fresh copies of the gate-retest library.
-  Copy C: import the Dec 4 bundle (under `%TEMP%\spine-contour-gate-bundle\`) with 1.10.0, from a detached scratch
-  worktree at `f9d7179` (graphs copied in as for this worktree; switch to Calibration right after Import to keep it
-  short). Copy B: the same import with this branch, the Find list on screen, timed. Compare B with C as in Step 2.
+- [ ] **Step 3: Copies B and C, the Dec 4 bundle with the defaults.** Two fresh copies of the gate-retest library,
+  each launched as in Step 1 (`SMOKE_KEEP_PROFILE=1`, 2300 studies checked before importing). Copy C: import the Dec 4
+  bundle (under `%TEMP%\spine-contour-gate-bundle\`) with 1.10.0, from a detached scratch worktree at `f9d7179` (graphs
+  copied in as for this worktree; switch to Calibration right after Import to keep it short). Copy B: the same import
+  with this branch, the Find list on screen, timed. Compare B with C as in Step 2, toasts included.
   Expected: identical; B under 30 s.
 
 - [ ] **Step 4: Record** the times, the toasts, the comparisons and anything that did not run in the Ledger. Remove
@@ -597,8 +659,8 @@ No code changes. Results go in the Ledger. DOM, store and file reads only; no sc
   `renderer/data/version.js:2` together; a `## 1.10.1` section at the top of `CHANGELOG.md` ending with
   `[Release notes](docs/releases/1.10.1.md)`; `docs/releases/1.10.1.md` in `docs/releases/1.10.0.md`'s layout (what
   changed, What is not known, Verification with the counts and what was not run, "These are software checks, not
-  clinical validation.", Compatibility: no record or store schema change); the README link; a dated head paragraph in
-  `CLAUDE.md`.
+  clinical validation.", Compatibility: no record or store schema change); a dated head paragraph in `CLAUDE.md`.
+  README needs no change: it links to the latest release and to `docs/releases/`, not to a version.
 - [ ] **Step 3:** `node --test test/*.test.js`. Expected: PASS, including `test/version.test.js`.
 - [ ] **Step 4:** Commit `chore: release 1.10.1`. Push the branch and open the PR only when the owner says so. There is
   no gh CLI; the owner merges in the browser with Create a merge commit, which publishes.
@@ -608,3 +670,26 @@ No code changes. Results go in the Ledger. DOM, store and file reads only; no sc
 ## Ledger
 
 Rulings, counts and review notes made during execution go here, in order, each dated.
+
+- **2026-12-16, plan review.** Four independent reviewers (coverage against the design, accuracy against the code
+  with experiments, a first-time implementer's reading, and the phase-f merge setup traced through `planImport` and
+  `confirmImport`), each followed by a skeptic trying to refute every finding. All four: "sound with fixes". 20
+  findings, none refuted (two confirmed in part). Folded in:
+  - Task 1: the `reset` and `e500reset` routes destroyed the socket before the headers left, so they tested a reset
+    before the headers and never `terminated` or a cut-short error body; they now destroy in the write's callback, and
+    the reference's own outcome is pinned for the six routes whose wording the design fixes (`PINNED`). A new
+    `e500hang` route covers a non-OK body that stalls (the status sentence, not `TimeoutError`), and the rejection rules
+    are split so the signal's reason applies only before the headers or during an OK body.
+  - Task 2: the one-canvas test's id is `SP-9181` (`SP-9176` was taken).
+  - Task 5: every box check now proves a redraw (a new `<input>` node), reads the rect before each click, and states
+    the Review-marks-off prompt; f4d resizes to 1180 px so the table can scroll sideways at all; f6 takes a new
+    baseline after reopening; f8 leaves and returns in one evaluate and requires the import to be still running;
+    Step 8 runs every synthetic-film suite and tables the rest as not run.
+  - Task 6: the launcher needs `SMOKE_KEEP_PROFILE=1` or it deletes the copy; the 2300 studies are checked first; the
+    expected Dec 15 toast is written out.
+  - Task 7: README has no per-version link to update.
+  - Confirmed sound by the reviewers: every line reference; the helpers named; `test/studies.test.js` can import the
+    new studies.js exports with no DOM; the "exactly 3" and "exactly 2" rebuild counts (traced through every
+    `setState` on the paths); phase f's setup gives 24 local-base, reviewed-only merges, no /measure call, all reaching
+    the write pass, toast `Imported 0 studies, merged 24, skipped 0`; candidate implementations of Tasks 1-4 with the
+    plan's tests gave 1548/1548 on a scratch copy.
