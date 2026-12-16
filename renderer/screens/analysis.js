@@ -9,7 +9,7 @@ import {
 } from '../api.js';
 import { showToast } from '../components/toast.js';
 import { toCsv } from '../data/csv.js';
-import { loadStudyImages, disposeStudyImages, thumbnailDataUri, bitmapFromBase64, imagesFromRaw } from '../viewer/canvas.js';
+import { loadStudyImages, decodeStoredImages, disposeStudyImages, thumbnailDataUri, bitmapFromBase64, imagesFromRaw } from '../viewer/canvas.js';
 import { cropRaw, defaultWindow, rawFromDecoded } from '../viewer/window-level.js';
 import { normalizeMarks, regionForMarks } from '../data/crop-marks.js';
 import { mountViewer, recordPrediction, forgetPrediction, getPrediction, commitGeometry, replaceMeasured } from '../components/viewer.js';
@@ -1051,7 +1051,7 @@ export async function imageFacts(images) {
 
 /**
  * (Plan 2026-12-12 Task 6, for Task 10's import) The image facts of the stored result on disk, with its geometry: the
- * study's sidecar read with loadPrediction and decoded for this call alone, its facts taken (imageFacts), then every
+ * study's sidecar read with loadPrediction and decoded for this call alone, without the viewer's overlay, its facts taken (imageFacts), then every
  * bitmap it decoded closed. The image cache is never read or written, no viewer is handed anything, and the sidecar is
  * taken as it is on disk, never checked against the study's result (predictionMatchesStudy): the caller compares what
  * it needs. Rejects when there is no sidecar.
@@ -1062,7 +1062,7 @@ export async function imageFacts(images) {
 export async function storedImageFacts(studyId) {
   const sidecar = await loadPrediction(studyId);
   if (!sidecar) throw new Error(SAVED_FILM_MISSING);
-  const images = await loadStudyImages(sidecar);
+  const images = await decodeStoredImages(sidecar);
   try {
     return { ...(await imageFacts(images)), geometry: sidecar.geometry ?? null };
   } finally {
