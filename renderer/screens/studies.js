@@ -555,6 +555,24 @@ function sameKey(a, b) {
   return a !== null && b !== null && a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
+// (2026-12-15, import-speed design B) The Find screen's gate key, slot by slot, in the order update() builds it. The last
+// two are bulkFlags and openMenu on purpose: bulkClosedInPlace() and menuClosedInPlace() rewrite them by position.
+export const FIND_KEY_SLOTS = Object.freeze(['studies', 'query', 'running', 'confirmingId', 'confirmingSelected',
+  'confirmingRegion', 'editingSubject', 'editingFlags', 'exporting', 'importing', 'pendingImport', 'deletingStudies',
+  'flagsBusy', 'paramSelected', 'batch', 'findSort', 'findFilters', 'confirmingResegment', 'importProgress', 'bulkFlags',
+  'openMenu']);
+
+const PENDING_IMPORT_SLOT = FIND_KEY_SLOTS.indexOf('pendingImport');
+
+// True when the import prompt is the only thing that changed and no header menu is open: then update() redraws the bar
+// alone and keeps the table. Nothing in the table, its header menus or the flags popup reads pendingImport; an open menu
+// is placed against the table, which the bar's new height could leave a scrollbar's width off, so it rebuilds in full.
+export function barOnlyChange(key, lastKey, menuOpen) {
+  return !menuOpen && Array.isArray(key) && Array.isArray(lastKey) && key.length === lastKey.length
+    && key[PENDING_IMPORT_SLOT] !== lastKey[PENDING_IMPORT_SLOT]
+    && key.every((value, i) => i === PENDING_IMPORT_SLOT || value === lastKey[i]);
+}
+
 // The Find table's rows from a store snapshot: searched, filtered, then sorted (studies-table spec 2026-09-10,
 // section 6), so `visible` is in the order the table shows it and the bar's buttons act in. One computation for
 // update() and the export (bundle spec 4.2), so a bundle holds exactly the rows the person is looking at.
@@ -2199,6 +2217,53 @@ export function render(state) {
     list.style.top = `${Math.round(buttonRect.bottom - barRect.top + 4)}px`;
   }
 
+  // Focus snapshot, restored by data-find-key after the rebuild (screens/parameters.js does the
+  // same with data-param-key): a tick, a sort click, a menu's control or a keystroke's commit
+  // rebuilds the bar and the table, which drops keyboard focus to <body>. Only when focus is
+  // inside them -- a rebuild must never steal focus from the search box or the tab strip. An
+  // open SUBJECT editor keeps its caret too: a batch finishing mid-word must not move it, and the
+  // SUBJECT menu's box likewise, since each keystroke in it rebuilds the table.
+  // refreshTable() restores the row's delete controls, which carry no key, by its own selector.
+  // (2026-12-15, import-speed design B) Shared by update()'s full rebuild and its bar-only redraw.
+  function focusSnapshot() {
+    const active = document.activeElement;
+    const focusKey = (barHost.contains(active) || tableHost.contains(active)) ? active.getAttribute('data-find-key') : null;
+    if (focusKey === null) return null;
+    // (2026-11-16, study flags) The flags editor's box keeps its caret the same way.
+    const caret = (focusKey.startsWith('subject-input-') || focusKey === 'filter-subject-text'
+      || /^flags-.+-input$/.test(focusKey) || focusKey === 'bulk-flag-input')
+      && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+    // The header menu the focus was in, if any: when this rebuild closed it, focus goes back to its funnel (spec 3.2).
+    const menuColumn = active.closest('.studies-filter-menu')?.getAttribute('data-filter-menu') ?? null;
+    return { focusKey, caret, menuColumn };
+  }
+
+  function restoreFocus(snapshot) {
+    if (snapshot === null) return;
+    const { focusKey, caret, menuColumn } = snapshot;
+    // The control that was focused may be gone: clicking Segment replaces the button with the
+    // progress group, and the batch's end replaces the group with the button. Land on the other.
+    // The key is escaped: a header menu's keys carry stored values (a workspace path, a view typed by hand).
+    // (2026-11-16, study flags) A flag's row leaves the list when its last holder loses it: focus goes to the box.
+    // (2026-12-12, plan Task 8) Re-segment is replaced by the progress group as Segment is; Stop still lands on
+    // Segment. (Plan 2026-12-12 Task 10) The import prompt's controls keep their keys across each toggle's redraw;
+    // when the prompt itself is gone (Import pressed, the plan withdrawn), focus lands on Segment, the bar's action.
+    const fallback = {
+      segment: 'stop', stop: 'segment', resegment: 'stop', 'import-levels': 'segment', 'import-marks': 'segment',
+      'import-comments': 'segment', 'import-flags': 'segment', 'import-models': 'segment',
+      'import-conflict-newer': 'segment', 'import-conflict-library': 'segment', 'import-conflict-bundle': 'segment',
+    }[focusKey]
+      ?? (focusKey.startsWith('bulk-flag-') ? 'bulk-flag-input' : null);
+    const byKey = (host, k) => host.querySelector(`[data-find-key="${CSS.escape(k)}"]`);
+    const target = byKey(barHost, focusKey) ?? byKey(tableHost, focusKey)
+      ?? (fallback ? byKey(barHost, fallback) : null)
+      ?? (menuColumn ? byKey(tableHost, `filter-${menuColumn}`) : null);
+    if (target) {
+      target.focus();
+      if (caret && typeof target.setSelectionRange === 'function') target.setSelectionRange(caret[0], caret[1]);
+    }
+  }
+
   let lastKey = null;
 
   function update(live) {
@@ -2292,6 +2357,7 @@ export function render(state) {
       if (importButton.textContent !== label) importButton.textContent = label;
     }
 
+    // The key's slots are named, in order, by FIND_KEY_SLOTS (2026-12-15, import-speed design B).
     // live.running is in the key so the table repaints when a run starts or ends: the row badge is
     // derived from it. confirmingId, confirmingSelected, confirmingRegion, editingSubject, editingFlags, bulkFlags, exporting, importing,
     // pendingImport and openMenu are module scope, not store state; listing them here is what lets a
@@ -2300,18 +2366,35 @@ export function render(state) {
     // findSort and findFilters are what the bar, the ticks, the header and its menus read
     // (2026-10-19: findFilters replaced the bar's location and status filters); deletingStudies is
     // what Delete and Export read: every store key this screen reads must be here, or it silently
-    // stops repainting for it. openMenu is the LAST entry on purpose (2026-10-19, final review; R16):
+    // stops repainting for it. openMenu is the LAST slot on purpose (2026-10-19, final review; R16):
     // menuClosedInPlace() below rewrites that one slot when an outside press closes the menu without a
     // rebuild. (2026-12-12, plan Task 8) confirmingResegment is module scope too, and sits BEFORE bulkFlags:
-    // bulkClosedInPlace() and menuClosedInPlace() rewrite the last two slots by position. (Plan 2026-12-12 Task 10)
+    // bulkClosedInPlace() and menuClosedInPlace() rewrite the last two slots, bulkFlags and openMenu, by position, so
+    // they stay last. (Plan 2026-12-12 Task 10)
     // importProgress likewise, after confirmingResegment, as `importProgress !== null` (2026-12-15, import-speed design
     // A): the count itself is painted in place (paintImportCount), so a step of the import rebuilds nothing; only the
-    // count appearing or going does.
-    const key = [live.studies, live.query, live.running, confirmingId, confirmingSelected, confirmingRegion, editingSubject,
-      editingFlags, exporting, importing, pendingImport, live.deletingStudies, live.flagsBusy, live.paramSelected, live.batch,
-      live.findSort, live.findFilters, confirmingResegment, importProgress !== null, bulkFlags, openMenu];
+    // count appearing or going does. A change to pendingImport alone, with no header menu open (barOnlyChange: an
+    // option ticked, the prompt's own repaint, Cancel), redraws only the bar and keeps the table (design B).
+    const values = {
+      studies: live.studies, query: live.query, running: live.running, confirmingId, confirmingSelected, confirmingRegion,
+      editingSubject, editingFlags, exporting, importing, pendingImport, deletingStudies: live.deletingStudies,
+      flagsBusy: live.flagsBusy, paramSelected: live.paramSelected, batch: live.batch, findSort: live.findSort,
+      findFilters: live.findFilters, confirmingResegment, importProgress: importProgress !== null, bulkFlags, openMenu,
+    };
+    const key = FIND_KEY_SLOTS.map((name) => values[name]);
     if (sameKey(key, lastKey)) return;
+    const barOnly = barOnlyChange(key, lastKey, openMenu !== null);
     lastKey = key;
+    if (barOnly) {
+      // The bar alone: the table node, its scroll position, its listeners and any open flags editor (flagsPopup, which
+      // the kept table still owns) stay as they are.
+      const focus = focusSnapshot();
+      mount(barHost, buildFilterBar(live, visible));
+      restoreFocus(focus);
+      placeFlagsPopup();
+      placeBulkFlags();
+      return;
+    }
     // The summary always describes the whole library, not the filtered view, and counts with
     // exactly the rule buildRow badges (data/find.js summaryCounts): UNSEGMENTED is every film shown
     // as Unsegmented, Processing (the running film and, 2026-10-01, the films waiting in the batch)
@@ -2324,21 +2407,8 @@ export function render(state) {
     const emptyKind = activeColumns(filters).length > 0 ? 'filters' : (query !== '' ? 'search' : null);
     const shown = options ?? findFilterOptions(studies, filters);
 
-    // Focus snapshot, restored by data-find-key after the rebuild (screens/parameters.js does the
-    // same with data-param-key): a tick, a sort click, a menu's control or a keystroke's commit
-    // rebuilds the bar and the table, which drops keyboard focus to <body>. Only when focus is
-    // inside them -- a rebuild must never steal focus from the search box or the tab strip. An
-    // open SUBJECT editor keeps its caret too: a batch finishing mid-word must not move it, and the
-    // SUBJECT menu's box likewise, since each keystroke in it rebuilds the table.
-    // refreshTable() restores the row's delete controls, which carry no key, by its own selector.
-    const active = document.activeElement;
-    const focusKey = (barHost.contains(active) || tableHost.contains(active)) ? active.getAttribute('data-find-key') : null;
-    // (2026-11-16, study flags) The flags editor's box keeps its caret the same way.
-    const caret = focusKey !== null && (focusKey.startsWith('subject-input-') || focusKey === 'filter-subject-text'
-      || /^flags-.+-input$/.test(focusKey) || focusKey === 'bulk-flag-input')
-      && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
-    // The header menu the focus was in, if any: when this rebuild closed it, focus goes back to its funnel (spec 3.2).
-    const menuColumn = focusKey !== null ? active.closest('.studies-filter-menu')?.getAttribute('data-filter-menu') ?? null : null;
+    // Focus snapshot (focusSnapshot above), restored by data-find-key after the rebuild.
+    const focus = focusSnapshot();
     mount(barHost, buildFilterBar(live, visible));
     flagsPopup = null;
     // (2026-11-16, the final review, M1) .studies-table is the sideways scroll container and the rebuild replaces it, so
@@ -2355,29 +2425,7 @@ export function render(state) {
     if (openMenu !== null) placeMenu(tableHost, buildMenu(openMenu, live, filters, shown), openMenu);
     listenOutside(openMenu !== null);
     listenBulk(bulkFlags !== null);
-    if (focusKey !== null) {
-      // The control that was focused may be gone: clicking Segment replaces the button with the
-      // progress group, and the batch's end replaces the group with the button. Land on the other.
-      // The key is escaped: a header menu's keys carry stored values (a workspace path, a view typed by hand).
-      // (2026-11-16, study flags) A flag's row leaves the list when its last holder loses it: focus goes to the box.
-      // (2026-12-12, plan Task 8) Re-segment is replaced by the progress group as Segment is; Stop still lands on
-      // Segment. (Plan 2026-12-12 Task 10) The import prompt's controls keep their keys across each toggle's redraw;
-      // when the prompt itself is gone (Import pressed, the plan withdrawn), focus lands on Segment, the bar's action.
-      const fallback = {
-        segment: 'stop', stop: 'segment', resegment: 'stop', 'import-levels': 'segment', 'import-marks': 'segment',
-        'import-comments': 'segment', 'import-flags': 'segment', 'import-models': 'segment',
-        'import-conflict-newer': 'segment', 'import-conflict-library': 'segment', 'import-conflict-bundle': 'segment',
-      }[focusKey]
-        ?? (focusKey.startsWith('bulk-flag-') ? 'bulk-flag-input' : null);
-      const byKey = (host, k) => host.querySelector(`[data-find-key="${CSS.escape(k)}"]`);
-      const target = byKey(barHost, focusKey) ?? byKey(tableHost, focusKey)
-        ?? (fallback ? byKey(barHost, fallback) : null)
-        ?? (menuColumn ? byKey(tableHost, `filter-${menuColumn}`) : null);
-      if (target) {
-        target.focus();
-        if (caret && typeof target.setSelectionRange === 'function') target.setSelectionRange(caret[0], caret[1]);
-      }
-    }
+    restoreFocus(focus);
     placeFlagsPopup();
     placeBulkFlags();
   }

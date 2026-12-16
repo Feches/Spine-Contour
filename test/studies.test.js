@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDate, importCountText, matchesQuery, newStudy, studyFromFile } from '../renderer/screens/studies.js';
+import {
+  barOnlyChange, FIND_KEY_SLOTS, formatDate, importCountText, matchesQuery, newStudy, studyFromFile,
+} from '../renderer/screens/studies.js';
 
 test('formatDate renders a short month/day/year', () => {
   // Noon UTC renders as the same calendar day from UTC-12 to UTC+11, so this holds on the
@@ -157,4 +159,45 @@ test('importCountText reads Merging and Writing counts', () => {
       assert.doesNotThrow(() => importCountText({ phase, done, total }));
     }
   }
+});
+
+// (2026-12-15, import-speed design B) The Find screen's gate key, named slot by slot, and the rule that lets a change
+// to the import prompt alone redraw only the bar.
+const SLOTS = ['studies', 'query', 'running', 'confirmingId', 'confirmingSelected', 'confirmingRegion',
+  'editingSubject', 'editingFlags', 'exporting', 'importing', 'pendingImport', 'deletingStudies', 'flagsBusy',
+  'paramSelected', 'batch', 'findSort', 'findFilters', 'confirmingResegment', 'importProgress', 'bulkFlags', 'openMenu'];
+const keyOf = () => FIND_KEY_SLOTS.map((name) => ({ name })); // a distinct object per slot
+const PENDING = SLOTS.indexOf('pendingImport');
+
+test('FIND_KEY_SLOTS names the gate key\'s 21 slots in today\'s order', () => {
+  assert.deepEqual([...FIND_KEY_SLOTS], SLOTS);
+  assert.ok(Object.isFrozen(FIND_KEY_SLOTS));
+  assert.deepEqual(FIND_KEY_SLOTS.slice(-2), ['bulkFlags', 'openMenu']);
+});
+
+test('barOnlyChange is true when only the pendingImport slot differs', () => {
+  const last = keyOf();
+  const key = [...last];
+  key[PENDING] = { name: 'another plan' };
+  assert.equal(barOnlyChange(key, last, false), true);
+});
+
+test('barOnlyChange is false for every other change', () => {
+  const last = keyOf();
+  assert.equal(barOnlyChange(last, null, false), false, 'no last key');
+  assert.equal(barOnlyChange([...last, 1], last, false), false, 'length');
+  assert.equal(barOnlyChange([...last], last, false), false, 'identical');
+  for (let i = 0; i < SLOTS.length; i += 1) {
+    if (i === PENDING) continue;
+    const one = [...last]; one[i] = {};
+    assert.equal(barOnlyChange(one, last, false), false, `${SLOTS[i]} alone`);
+    const two = [...one]; two[PENDING] = {};
+    assert.equal(barOnlyChange(two, last, false), false, `${SLOTS[i]} and pendingImport`);
+  }
+});
+
+test('barOnlyChange is false while a header menu is open', () => {
+  const last = keyOf();
+  const key = [...last]; key[PENDING] = {};
+  assert.equal(barOnlyChange(key, last, true), false);
 });
