@@ -730,3 +730,150 @@ Rulings, counts and review notes made during execution go here, in order, each d
   name and the synchronous mount stated; Step 8 finishes the first review's suite finding (the gate chain,
   femoral-confidence fed from it, smoke-accuracy, and the not-run list). The design's timeout bullet was clarified to
   say what 1.10.0 does on a non-OK body, which its "any other status" bullet already said; nothing built changes.
+- **2026-12-16, execution.** Subagent-driven: one builder and one task reviewer per task (opus reviews for Tasks 1-5,
+  Task 2's on sonnet), with an adversarial verifier on the findings wherever a review raised Critical or Important
+  ones. Branch `claude/import-speed`, base 9419344 (the plan), design approved by the owner.
+  - Task 1 (`measureGeometry` on `node:http`): 03fe6b0, then fix 52b6619. Unit 1537. The review found one Important
+    issue, confirmed by the verifier: a reset after the headers had left was read as `fetch failed`, not `terminated`
+    or the status sentence. Fixed with the `responded` guard and the `rstbody` and `e500rstbody` parity routes;
+    the scoped re-review was clean. One fix round, two findings addressed, none open.
+  - Task 2 (`storedImageFacts` in the write pass): 2e47b01. Unit 1543. Review clean, no Critical or Important.
+  - Task 3 (in-place progress paint, import start ordering): c614642. Unit 1544; smoke-bundle d 51/51. Review clean.
+  - Task 4 (bar-only rebuild path through the Find key): defb6f7. Unit 1548; smoke-studies 309/309, smoke-reviewer
+    180/180, smoke-bundle d 51/51. A script compared all 21 key slots against c614642's array: identical in name,
+    expression and order. Review clean.
+  - Task 5 (smoke-bundle phase f): de7e07d. Unit 1548; smoke-bundle a 19/19, b 24/24, c 38/38, d 51/51, e 9/9,
+    f 46/46. f2: 100 measure calls in 104 ms; f7: the 24-merge import in 277 ms; f8: busy `import`, shown
+    `Writing 0 of 24…`. Review clean, every check traced to a non-vacuous proof.
+- **2026-12-16, rulings made during execution.**
+  - R1: Task 2's implementer writes the "null labels" test in full (a sidecar without `labels` gives
+    `images.labels === null`, same stubs) and defines `sidecar`, `created`, `blobs` and `GOOD` from Step 1's prose,
+    because the plan's placeholder body would have asserted nothing. Cost if wrong: one weak test.
+  - R2: Task 1's `reference` is 1.10.0's handler copied verbatim as the test's oracle, because parity is the
+    requirement; it is test code, not duplicated product logic. Cost if wrong: a reviewer finding to adjudicate.
+  - R3: Task 5 switches `watchProgress`' `painted()` to record each mutation's own text (characterData
+    `record.target.data`; childList on the span, the added Text nodes' data), because f7 and f8 lean on this observer
+    hardest and the per-record read is more faithful while d1's order check still holds. Cost if wrong: phase d is
+    re-run, which Step 8 does anyway.
+  - R4: Task 5 adds check f4e for Review Focus 5 end to end (a Find header menu opened by keyboard with the prompt up,
+    a prompt box toggled, the table rebuilt in full once, the menu drawn again under its column), because the unit
+    test pins only the pure rule. Cost if wrong: one extra smoke check.
+  - R5: Step 8's suite sweep runs as its own verification dispatch after Task 5's review, not inside the phase-f
+    implementer, because about 20 launches would swamp its context and the sweep must run on the reviewed code; the
+    implementer still runs smoke-bundle a-f. Cost if wrong: the sweep runs again after a fix wave that touches code.
+  - R6: f4e toggles the box by Space rather than a trusted click, because with a header menu open a press on the bar
+    closes the menu first (R16), so the click case never reaches the bar-only rule; f4e also checks that the click
+    case ends with the menu closed and a bar-only redraw. Cost if wrong: none, both paths are checked.
+  - R7: f4d's sidebar-collapse fallback (backwards, since collapsing widens the table, and it never ran) is left for
+    the final review's triage; the plan text mandated it. Cost if wrong: a misleading line in a test.
+  - R8: one fix wave (F1, the unreachable line, the analysis.js comment re-wrap, README (51)) runs after the sweep
+    finishes, because a launch mid-edit would mix code. Cost if wrong: the wave waits for the sweep.
+  - R9: this Ledger entry (F2) is written after Task 6's gate as one docs commit, because the gate results did not
+    exist earlier and the release notes repeat the sweep table. Cost if wrong: none, docs only and before any release
+    commit.
+- **2026-12-16, the suite sweep (Task 5 Step 8, run against de7e07d).** No regression: every failing suite fails the
+  same way at the base f9d7179 (1.10.0). Every `POST /measure` in every launch's app.log returned 200.
+
+  | Suite | Count | Note |
+  |---|---|---|
+  | unit | 1548/1548 | |
+  | smoke-landing | 16/16 | |
+  | smoke-parameters | 87/87 | |
+  | smoke-studies, after parameters | 305/309 | Pre-existing at f9d7179: parameters leaves `main.studies-page` scrolled 86.7 px, so the search box is off the top. |
+  | smoke-studies, alone | 309/309 | |
+  | smoke-reviewer | 180/180 | |
+  | smoke-workspace | 100/100 | |
+  | smoke-seeding | 34/36 | Pre-existing at f9d7179: the suite's expected export header lacks 1.8.0's Flags column. |
+  | smoke-parity | 15/15 | |
+  | smoke-gate1 | 25/25 | |
+  | smoke-gate2 | 26/26 | |
+  | smoke-gate3 | 25/26 | Pre-existing at f9d7179: the backend recomputes `l1_center`, so "successful nudge calculation commits the preview geometry" never matches. |
+  | smoke-chip | 20/20 | |
+  | smoke-chord | 28/28 | |
+  | smoke-femoral-confidence | 16/16, then 5/5 | Edit phase, then reload phase. |
+  | smoke-disc-heights | 13/13 | |
+  | smoke-partial-segmentation | 8/8 | |
+  | smoke-accuracy | 17/17 | |
+  | smoke-persist | 46/46, then 60/60 | Run phase, then restart phase. |
+  | smoke-region-change | 16/16 | |
+  | smoke-levels, phase dom | 202/202 | |
+  | smoke-resegment | 35/35 | |
+  | smoke-flags-scale | 35/35 | Slow this session; the base on the same machine was equally slow. |
+  | smoke-global-sva | aborted after 2/21 | Pre-existing at f9d7179: the run card is a strip, not hidden, since 2026-10-19; the suite waits for it hidden. |
+  | smoke-bundle a-f | 19, 24, 38, 51, 9, 46 | Run in Task 5, not repeated. |
+
+  - Not run: cervical and segmental (need a lateral cervical film); calibration and manual-calibration (need real
+    ruler and lumbar films); processing, real-full-spine and onnx-localizer (real films, screenshots); levels' film
+    phase (one real film); label.superseded (superseded by chip, fails 7 of 16 against correct code); persist
+    `measurefail` (parked, no way to fail `/measure` without wedging the app).
+- **2026-12-16, whole-branch review (f9d7179..de7e07d).** Verdict: ready to merge "with fixes"; two minors, no
+  Critical or Important, so no verifier ran. The Task 3 and Task 4 interaction is safe (`pendingImport` is null and
+  cannot be set while an import runs), and byte identity holds by construction.
+  - F1 (fix before merge): in `measureGeometry`'s response `close` handler a non-OK body of `null` threw inside the
+    listener, so the call never settled and the 60 s timeout could not end it. Fixed in e60e91b with a try/catch to
+    `finish(error)`, a parity route `e500null` (the parity test is now bounded by a 2 s race so a hang fails), and the
+    unreachable `if (signal.aborted)` line removed. measure-client 4/4 five times (red before: uncaught TypeError);
+    unit 1548/1548; smoke-bundle f 46/46 (f2: 100 calls in 165 ms).
+  - F2: the committed Ledger lacked the execution record; this entry is that fix.
+  - Fold-ins done in e60e91b: the analysis.js long comment line re-wrapped; the README phase d header now says 51
+    (the no-console-errors check included).
+  - The fix wave's scoped re-review (de7e07d..e60e91b) was clean: `finish` is idempotent and only `detail.detail`
+    can throw, so no other route changes.
+  - Declined to judge, for the owner: a 307 or 308 from `/measure` now reads "Measurement update failed with status
+    307." and is not followed (the fixed `/measure` route cannot redirect); smoke-bundle's "profile is fresh"
+    precondition records a FAIL without stopping the phase (pre-existing harness design); `importBundleFrom` sets
+    `pendingImport` while unmounted (pre-existing).
+- **2026-12-16, deferred minors and the final review's decision.**
+  - Task 1: the `close` handler has no try/catch (a non-OK `null` body throws in the listener). Became F1, fixed in
+    e60e91b.
+  - Task 1: the `if (signal.aborted)` line after request creation is unreachable and would leak the request. Removed
+    in e60e91b with F1.
+  - Task 1: the first report gave TDD evidence as one-line claims. Leave.
+  - Task 1: parity on Electron 44's bundled Node, not system Node 24.15, could not be verified in the task. Leave
+    (the smoke-bundle phases and the gate ran on Electron).
+  - Task 2: `decodeStoredImages`' `Promise.all` leaves the sibling bitmap open when one decode rejects (as 1.10.0's
+    `loadStudyImages` does; one bitmap per damaged film). Leave.
+  - Task 2: no test asserts the sibling bitmap is closed after a one-sided rejection. Leave.
+  - Task 2: the analysis.js doc comment line is about 130 characters. Folded in, re-wrapped in e60e91b.
+  - Task 2: fingerprint and mask byte identity under a real `createImageBitmap` could not be verified in the task.
+    Leave (the gate compared the results byte for byte).
+  - Task 3: `painted()` reads `target.textContent` at callback time. Done as R3 in Task 5.
+  - Task 3 observations: README phase d header says (50) while runs report 51. Folded in, e60e91b. Not verifiable in
+    the task, then proven in Task 5: f8, exactly 3 full rebuilds per import, byte identity end to end.
+  - Task 4: a misspelt name in `update()`'s `values` object would leave a slot undefined silently (no unit test
+    sees `update()`); a one-time guard was suggested. Leave.
+  - Task 4 observations: the bar-only path re-appends an open row flags popup to the table host, as `refreshTable`
+    does. Leave. smoke-studies hardcodes `%TEMP%\spine-contour-smoke` (pre-existing). Leave.
+  - Task 5: Escape in the import prompt with a header menu open both cancels the import and closes the menu
+    (pre-existing, outside this plan). Leave.
+  - Task 5: f4d's sidebar-collapse fallback is backwards and never ran (R7). Leave.
+  - Task 5: `watchProgress`' `take` still reads a newly added group's live `textContent` (a latent flake that could
+    only give a false FAIL). Leave.
+  - Task 5: README phase d header (50) against 51 reported. Folded in, e60e91b.
+  - Fix wave: `test/measure-client.test.js:153-155`, each route's 2000 ms `unsettled` timer is never cleared or
+    unref'd, so the test process can linger up to 2 s (no flake). Leave.
+  - Fix wave concern: the libuv "Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)" at launch and quit is the
+    known one documented in `tools/smoke/README.md`.
+- **2026-12-16, the gate (Task 6).** Three copies of the owner's library, 2300 studies each, one scratch profile
+  apiece under `%TEMP%`. The bundles are "the Dec 15 export" (folder `spine-contour-export-2026-12-15-1657`) and "the
+  Dec 4 bundle". The gate drove the import through `studies.js`'s own `importBundleFrom` and `confirmImport` and the
+  prompt's controls by DOM `.click()`, not trusted pointer input.
+  - Copy A (`%TEMP%\spine-contour-speed-gate-a`, this branch at e60e91b): the Dec 15 export, all five boxes, keep the
+    bundle's; the Find list on screen with 2300 rows. Prompt "… 562 to merge · 59 flags only." Toast "Imported 0
+    studies, merged 562, flagged 59, skipped 0". 23.9 s from confirm to the toast (target under 45 s; 1.10.0 with the
+    list on screen took about 35 min). No console errors.
+  - Copy B (`%TEMP%\spine-contour-speed-gate-b`, this branch at e60e91b): the Dec 4 bundle, defaults; the Find list on
+    screen with 2300 rows. Prompt "… 384 to merge · 94 flags only." Toast "Imported 0 studies, merged 384, flagged 94,
+    skipped 0 · 186 back in To Review". 14.2 s (target under 30 s; 1.10.0 with the list on screen took about 13 min).
+    No console errors.
+  - Copy C (`%TEMP%\spine-contour-speed-gate-c`, 1.10.0 at f9d7179 from the scratch worktree
+    `%TEMP%\spine-contour-speed-base`, since removed): the Dec 4 bundle, defaults, the Calibration screen shown during
+    the import, so the list was hidden. Same prompt and the same toast as B. 25.1 s.
+  - Byte for byte, B against C: `studies.json` identical (2300 entries); annotation files 384 of 384; stored results
+    (predictions) 2165 of 2165; calibrations 3 of 3; `library-preferences.json` and `performance.json` identical; no
+    backup left aside.
+  - Byte for byte, A against 1.10.0's profiling result (`%TEMP%\spine-contour-speed-profile`): `studies.json`
+    identical; annotation files 562 of 562; stored results 2165 of 2165; calibrations 3 of 3; preferences and
+    performance identical; no backups. The two 1.10.0 runs (`speed-profile` and `speed-profile-2`) are identical to
+    each other too.
+  - Not run: the owner's own test (Task 7 Step 1).
