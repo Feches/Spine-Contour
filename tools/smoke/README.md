@@ -933,7 +933,7 @@ already holds instead of replacing it, and changed the texts the suite pins:
   comment, A's levels (each level's state, source and corners, and the heads, as A's record had them) and `saved_at`
   the later of the two records' (B's). Its flags check is now a check of its own, one check more.
 
-**Phase d** (50): profile D fresh; five synthetic films, each measured by the real `/measure`, exported alone and
+**Phase d** (51, the no-console-errors check included): profile D fresh; five synthetic films, each measured by the real `/measure`, exported alone and
 changed in this library before it is imported back.
 
 - `SP-9402`, a conflict (d1, d2): L4 and L2 moved 6 px and saved, exported; here L2 reverted and L4 moved 6 px

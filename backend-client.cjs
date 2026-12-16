@@ -120,21 +120,24 @@ function measureGeometry({ baseUrl, geometry, timeoutMs = MEASURE_TIMEOUT_MS }) 
       response.on('error', (error) => { bodyError = error; });
       response.on('end', () => { ended = true; });
       response.on('close', () => {
-        const failed = bodyError || !ended || !response.complete;
-        if (ok) {
-          if (signal.aborted && failed) return finish(signal.reason);
-          if (failed) return finish(new TypeError('terminated'));
-          const parsed = parse(new TextDecoder('utf-8').decode(Buffer.concat(chunks)));
-          return parsed.error ? finish(parsed.error) : finish(null, parsed.value);
+        try {
+          const failed = bodyError || !ended || !response.complete;
+          if (ok) {
+            if (signal.aborted && failed) return finish(signal.reason);
+            if (failed) return finish(new TypeError('terminated'));
+            const parsed = parse(new TextDecoder('utf-8').decode(Buffer.concat(chunks)));
+            return parsed.error ? finish(parsed.error) : finish(null, parsed.value);
+          }
+          const parsed = failed ? { error: true } : parse(new TextDecoder('utf-8').decode(Buffer.concat(chunks)));
+          const detail = parsed.error ? {} : parsed.value;
+          finish(new Error(detail.detail || `Measurement update failed with status ${response.statusCode}.`));
+        } catch (error) {
+          finish(error);
         }
-        const parsed = failed ? { error: true } : parse(new TextDecoder('utf-8').decode(Buffer.concat(chunks)));
-        const detail = parsed.error ? {} : parsed.value;
-        finish(new Error(detail.detail || `Measurement update failed with status ${response.statusCode}.`));
       });
     });
     // Once a response has started, its own 'error'/'close' path settles the call (fetch: 'terminated' or the status sentence).
     request.on('error', () => responded || finish(signal.aborted ? signal.reason : new TypeError('fetch failed')));
-    if (signal.aborted) return finish(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });
     request.end(body);
   });

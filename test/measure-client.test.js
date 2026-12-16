@@ -36,6 +36,7 @@ before(async () => {
         case 'e422': return json(422, '{"detail":"x"}');
         case 'e422arr': return json(422, '{"detail":[{"loc":["body"],"msg":"bad","type":"value_error"}]}');
         case 'e500': res.writeHead(500, { 'content-type': 'text/plain' }); return res.end('boom');
+        case 'e500null': return json(500, 'null');
         case 'badjson': return json(200, '{not json');
         case 'empty': res.writeHead(200); return res.end();
         case 'bom': res.writeHead(200); return res.end(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"ok":true}')]));
@@ -87,16 +88,19 @@ const PINNED = {
   rstbody: { name: 'TypeError', message: 'terminated' },
   e500rstbody: { name: 'Error', message: 'Measurement update failed with status 500.' },
   resetnohead: { name: 'TypeError', message: 'fetch failed' },
+  e500null: { name: 'TypeError', message: "Cannot read properties of null (reading 'detail')" },
 };
 
 test('measureGeometry matches 1.10.0\'s handler on every route', async () => {
   const geometry = { vertebrae: { L1: { superior: [[1, 2], [3, 4]] } }, note: 'é' };
-  for (const route of ['ok', 'e422', 'e422arr', 'e500', 'badjson', 'empty', 'bom', 'chunked', 'hang', 'hangbody',
+  for (const route of ['ok', 'e422', 'e422arr', 'e500', 'e500null', 'badjson', 'empty', 'bom', 'chunked', 'hang', 'hangbody',
     'e500hang', 'reset', 'e500reset', 'rstbody', 'e500rstbody', 'resetnohead']) {
     const baseUrl = `${origin}/${route}`;
     const expected = await outcome(reference(baseUrl, geometry, 150));
     if (PINNED[route]) assert.deepEqual(expected, PINNED[route], `${route}: the reference itself`);
-    const actual = await outcome(measureGeometry({ baseUrl, geometry, timeoutMs: 150 }));
+    // A call that never settles must fail here, not hang the run: bound it well past its own 150 ms timeout.
+    const unsettled = new Promise((resolve) => setTimeout(resolve, 2000, { name: 'NEVER_SETTLED', message: route }));
+    const actual = await Promise.race([outcome(measureGeometry({ baseUrl, geometry, timeoutMs: 150 })), unsettled]);
     assert.deepEqual(actual, expected, route);
   }
 });
