@@ -8,7 +8,7 @@ const { randomUUID } = require('node:crypto');
 const { readStudyStore, writeStudyStore, readJsonOrNull, writeJsonAtomic, readJsonStatus, predictionFactsStatus, backupFile, settleBackup, settleLists } = require('./store-io.js');
 const { isStudyId, isLabelFileName, exportBundle, readBundle, hashFiles, placeImport } = require('./bundle-io.js');
 const { scanFolder } = require('./scan-folder.js');
-const { postForm, normalizePerformance, normalizeProcessors } = require('./backend-client.cjs');
+const { postForm, normalizePerformance, normalizeProcessors, measureGeometry } = require('./backend-client.cjs');
 const { createCalibrationStore } = require('./calibration-io.js');
 
 // buildChannel is injected by electron-builder.preview.yml via extraMetadata.
@@ -226,20 +226,11 @@ ipcMain.handle('predict', async (event, request) => {
 
 // (Final review FW-3) Bounded like /processors and /decode, so a stalled backend cannot hold an import's measuring pass,
 // a re-run or the editor's measure queue for ever: each of those already turns a rejection into its own per-film
-// failure. A minute, so a slow machine is not cut off.
+// failure. The minute lives in MEASURE_TIMEOUT_MS. The call goes through node:http because Electron 44's global fetch
+// costs about 14 ms a call in the main process (design 2026-12-15, part C); the rejections keep fetch's wording.
 ipcMain.handle('measure', async (_event, geometry) => {
   if (!backendBaseUrl) throw new Error('The bundled backend is not ready.');
-  const response = await fetch(`${backendBaseUrl}/measure`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(geometry),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `Measurement update failed with status ${response.status}.`);
-  }
-  return response.json();
+  return measureGeometry({ baseUrl: backendBaseUrl, geometry });
 });
 
 // http and https as before, plus a bare mailto: for the landing gate's contact address. The
