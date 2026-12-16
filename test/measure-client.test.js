@@ -48,6 +48,8 @@ before(async () => {
         case 'e500hang': res.writeHead(500, { 'content-length': 100 }); return void res.write('{"detail":');
         case 'reset': res.writeHead(200, { 'content-length': 100 }); return void res.write('{"a":', () => res.socket.destroy());
         case 'e500reset': res.writeHead(500, { 'content-length': 100 }); return void res.write('{"detail":', () => res.socket.destroy());
+        case 'rstbody': res.writeHead(200, { 'content-length': 100 }); res.write('{"a":'); return void setTimeout(() => res.socket.resetAndDestroy(), 50);
+        case 'e500rstbody': res.writeHead(500, { 'content-length': 100 }); res.write('{"detail":'); return void setTimeout(() => res.socket.resetAndDestroy(), 50);
         case 'resetnohead': return req.socket.destroy();
         case 'echo': return json(200, JSON.stringify({ method: req.method, headers: req.headers, body: Buffer.concat(chunks).toString('utf8') }));
         default: return json(404, '{}');
@@ -82,13 +84,15 @@ const PINNED = {
   e500hang: { name: 'Error', message: 'Measurement update failed with status 500.' },
   reset: { name: 'TypeError', message: 'terminated' },
   e500reset: { name: 'Error', message: 'Measurement update failed with status 500.' },
+  rstbody: { name: 'TypeError', message: 'terminated' },
+  e500rstbody: { name: 'Error', message: 'Measurement update failed with status 500.' },
   resetnohead: { name: 'TypeError', message: 'fetch failed' },
 };
 
 test('measureGeometry matches 1.10.0\'s handler on every route', async () => {
   const geometry = { vertebrae: { L1: { superior: [[1, 2], [3, 4]] } }, note: 'é' };
   for (const route of ['ok', 'e422', 'e422arr', 'e500', 'badjson', 'empty', 'bom', 'chunked', 'hang', 'hangbody',
-    'e500hang', 'reset', 'e500reset', 'resetnohead']) {
+    'e500hang', 'reset', 'e500reset', 'rstbody', 'e500rstbody', 'resetnohead']) {
     const baseUrl = `${origin}/${route}`;
     const expected = await outcome(reference(baseUrl, geometry, 150));
     if (PINNED[route]) assert.deepEqual(expected, PINNED[route], `${route}: the reference itself`);

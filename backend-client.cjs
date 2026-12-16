@@ -97,6 +97,7 @@ function measureGeometry({ baseUrl, geometry, timeoutMs = MEASURE_TIMEOUT_MS }) 
   return new Promise((resolve, reject) => {
     let settled = false;
     let request;
+    let responded = false;
     const onAbort = () => request?.destroy();
     const finish = (error, value) => {
       if (settled) return;
@@ -110,6 +111,7 @@ function measureGeometry({ baseUrl, geometry, timeoutMs = MEASURE_TIMEOUT_MS }) 
       agent: false,
       headers: { 'content-type': 'application/json', 'content-length': body.length },
     }, (response) => {
+      responded = true;
       const ok = response.statusCode >= 200 && response.statusCode < 300;
       const chunks = [];
       let bodyError = null;
@@ -130,7 +132,8 @@ function measureGeometry({ baseUrl, geometry, timeoutMs = MEASURE_TIMEOUT_MS }) 
         finish(new Error(detail.detail || `Measurement update failed with status ${response.statusCode}.`));
       });
     });
-    request.on('error', () => finish(signal.aborted ? signal.reason : new TypeError('fetch failed')));
+    // Once a response has started, its own 'error'/'close' path settles the call (fetch: 'terminated' or the status sentence).
+    request.on('error', () => responded || finish(signal.aborted ? signal.reason : new TypeError('fetch failed')));
     if (signal.aborted) return finish(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });
     request.end(body);
