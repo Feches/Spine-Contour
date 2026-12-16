@@ -136,7 +136,9 @@ const outcome = (promise) => promise.then((value) => ({ value }), (error) => ({ 
   - `badjson`: 200, body `{not json`;
   - `empty`: 200, empty body;
   - `bom`: 200, the bytes `EF BB BF` then `{"ok":true}`;
-  - `chunked`: 200, `{"a":` then `1}` in two writes 20 ms apart, no content-length;
+  - `chunked`: 200, no content-length, two writes 20 ms apart that split the two bytes of `é`:
+    `Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xc3])`, then `Buffer.from([0xa9, 0x22, 0x7d])` (an all-ASCII
+    body could not tell decoding the whole body once from decoding each piece on its own);
   - `hang`: never answers;
   - `hangbody`: 200 with `content-length: 100`, writes `{"a":`, then stalls;
   - `e500hang`: 500 with `content-length: 100`, writes `{"detail":`, then stalls;
@@ -200,7 +202,7 @@ test('the request is a JSON POST of the geometry, sent on a fresh connection', a
   Expected outcomes (1.10.0's, checked on this workstation by the plan review): the six in `PINNED`; `e422` rejects
   `x`; `e422arr` rejects `[object Object]`; `e500` rejects the status sentence; `badjson` and `empty` each reject with
   `JSON.parse`'s own `SyntaxError` (two different messages, each matching the reference); `bom` resolves `{ ok: true }`;
-  `chunked` resolves `{ a: 1 }`.
+  `chunked` resolves `{ a: 'é' }`.
 
 - [ ] **Step 2: Run the tests to verify they fail.**
   Run: `node --test test/measure-client.test.js`
@@ -293,8 +295,18 @@ test('decodeStoredImages decodes both PNGs and creates no canvas', async () => {
 test('decodeStoredImages gives null labels when the sidecar has none', async () => { /* labels: null */ });
 
 test('decodeStoredImages rejects when the image or the mask is missing', async () => {
-  await assert.rejects(decodeStoredImages({ mask_png: GOOD }));
-  await assert.rejects(decodeStoredImages({ image_png: GOOD }));
+  // The same stubs as the other decodeStoredImages tests, installed and restored here too: under Node there is no
+  // createImageBitmap, so without them both calls would reject with a ReferenceError whatever the code does.
+  const saved = { document: globalThis.document, createImageBitmap: globalThis.createImageBitmap };
+  globalThis.document = { createElement: () => { throw new Error('no canvas expected'); } };
+  globalThis.createImageBitmap = async () => ({ width: 400, height: 600, closed: false, close() { this.closed = true; } });
+  try {
+    // atob's own error for a missing PNG, as loadStudyImages gives today (Review Focus 4).
+    await assert.rejects(decodeStoredImages({ mask_png: GOOD }), { name: 'InvalidCharacterError' });
+    await assert.rejects(decodeStoredImages({ image_png: GOOD }), { name: 'InvalidCharacterError' });
+  } finally {
+    Object.assign(globalThis, saved);
+  }
 });
 ```
 
@@ -574,21 +586,27 @@ test('barOnlyChange is false while a header menu is open', () => {
 - [ ] **Step 6: f8, leaving the screen mid-import** (Review Focus 2). Phase f's merges make no /measure call, so the
   measuring pass runs without yielding and the whole import can end within a few hundred milliseconds; a wait between
   leaving and returning would let it finish first and the check would prove nothing. So: `unmerge()` again; open the
-  prompt; `watchProgress()`; then, in ONE evaluate:
+  prompt; `watchProgress()`; then, in ONE `ev` call (not `viaScreen`, which returns only `true`; `cdp.evaluate` runs
+  without REPL mode, so the body goes in an async IIFE):
 
 ```js
-const p = m.confirmImport();
-window.__bundle.importing = p;
-store.setState({ screen: 'calibration' });
-await new Promise((resolve) => setTimeout(resolve, 0));
-const busy = store.getState().flagsBusy;
-store.setState({ screen: 'studies', studiesTab: 'find' });
-const shown = document.querySelector('[data-find-key="import-progress"] .studies-progress-text')?.textContent ?? null;
-return { busy, shown };
+const { busy, shown } = await ev(`(async () => {
+  const m = await import('./renderer/screens/studies.js');
+  const store = await import('./renderer/store.js');
+  window.__bundle.importing = m.confirmImport();
+  store.setState({ screen: 'calibration' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const busy = store.getState().flagsBusy;
+  store.setState({ screen: 'studies', studiesTab: 'find' });
+  const shown = document.querySelector('[data-find-key="import-progress"] .studies-progress-text')?.textContent ?? null;
+  return { busy, shown };
+})()`);
 ```
 
-  (Use the calibration screen's real store name; if the router places the screen after the notification rather than
-  inside it, poll for `shown` for up to 1 s while `flagsBusy` is still `'import'`.) Check:
+  `'calibration'` is the screen's store name (`SCREENS` in renderer/router.js). `setState` calls every listener
+  synchronously and the router mounts the Studies screen inside that call, so `shown` is read straight after with no
+  polling. A zero-delay timer is not throttled in a hidden window (Chromium runs it from its immediate queue; checked
+  on this Electron by the plan re-check). Check:
   - `busy === 'import'`: the import was still running when the screen came back (if not, the case did not run, and
     the check fails rather than passing empty);
   - `shown` matches `/^(Merging|Writing) \d+ of 24…$/`: the fresh screen shows the current count;
@@ -599,19 +617,27 @@ return { busy, shown };
   `finally`, as phases d and e do. Add `f` to the phase switch, the header comment and the README's run sequence and
   phase list (with its check count).
 
-- [ ] **Step 8: Run every existing smoke suite** that runs on synthetic films, each as `tools/smoke/README.md` gives it
-  (the design: "Every existing smoke suite passes"). Every /measure caller now goes through `measureGeometry`, and every
-  viewer restore through the new `bitmapFromBase64`. At least:
+- [ ] **Step 8: Run every existing smoke suite** that runs on synthetic films or on the inject-study sample film, each
+  as `tools/smoke/README.md` gives it (the design: "Every existing smoke suite passes"). Every /measure caller now goes
+  through `measureGeometry`, and every viewer restore through the new `bitmapFromBase64`. The model graphs are in this
+  worktree's `backend/onnx`, so suites that segment the sample film run too. At least:
   - `smoke-bundle.mjs` phases a, b, c, d, e and f;
   - `smoke-resegment.mjs` (re-runs), `smoke-levels.mjs` (the level editor's measure queue);
   - `smoke-studies.mjs`, `smoke-reviewer.mjs` (the key's last two slots);
-  - `smoke-persist.mjs`, `smoke-region-change.mjs`, `smoke-disc-heights.mjs`, `smoke-global-sva.mjs`,
-    `smoke-femoral-confidence.mjs`, `smoke-partial-segmentation.mjs`, `smoke-workspace.mjs`, `smoke-parameters.mjs`,
-    `smoke-landing.mjs`;
+  - the plan-04 gate chain on its own fresh launch, in the README's order (README "Running the plan-04 suites"):
+    parity, gate1, gate2 (which counts `POST /measure` lines in app.log), gate3 with its own fresh inject and run,
+    chip, chord;
+  - `smoke-femoral-confidence.mjs` with `SMOKE_PREDICTION` pointing at a `%TEMP%` copy of that chain's
+    `predictions/SP-9000.json` (its edit phase, then its reload phase);
+  - `smoke-disc-heights.mjs`, `smoke-partial-segmentation.mjs` and `smoke-accuracy.mjs` on one launch;
+  - `smoke-persist.mjs`, `smoke-region-change.mjs`, `smoke-global-sva.mjs`, `smoke-workspace.mjs`,
+    `smoke-parameters.mjs`, `smoke-landing.mjs`;
   - `node --test test/*.test.js`.
-  Expected: every check passes. Record a table in the Ledger: each suite with its count, or "not run" and why (a suite
-  that needs real films, a GPU or a model graph, such as `smoke-processing.mjs`, `smoke-real-full-spine.mjs` or
-  `smoke-parity.mjs`; a suite the README marks superseded or parked). Task 7's release notes repeat it.
+  Expected: every check passes. Record a table in the Ledger: each suite with its count, or "not run" and why. Not
+  run, because they need films this workstation lacks or screenshot a real film: `smoke-cervical.mjs`,
+  `smoke-segmental.mjs`, `smoke-calibration.mjs`, `smoke-manual-calibration.mjs`, `smoke-processing.mjs`,
+  `smoke-real-full-spine.mjs`, `smoke-onnx-localizer.mjs`, and `smoke-levels.mjs`' real-film phase. Add any suite the
+  README marks superseded or parked. Task 7's release notes repeat the table.
 
 - [ ] **Step 9: Commit.** `git add -- tools/smoke/smoke-bundle.mjs tools/smoke/README.md` and commit
   `test: smoke phase f for the faster import`.
@@ -693,3 +719,14 @@ Rulings, counts and review notes made during execution go here, in order, each d
     `setState` on the paths); phase f's setup gives 24 local-base, reviewed-only merges, no /measure call, all reaching
     the write pass, toast `Imported 0 studies, merged 24, skipped 0`; candidate implementations of Tasks 1-4 with the
     plan's tests gave 1548/1548 on a scratch copy.
+- **2026-12-16, re-check of the revision.** Two more reviewers, each followed by a skeptic. One confirmed 19 of the 20
+  fixes landed as intended and checked the counts (1533; 1537 after Task 1; 1548 after Tasks 1-4). The other ran the
+  revised Task 1 test 25 times against a measureGeometry written from Step 3 (all pass, every route matching 1.10.0),
+  and three deliberately wrong clients each failed it: a mid-body reset read as `fetch failed` (caught at `reset`), an
+  abort that always rejects with the signal's reason (caught only at `e500hang`), and a character count for
+  content-length (caught at `ok` and the request test). Five findings; one refuted (a zero-delay timer is not throttled
+  in a hidden window, checked on this Electron). Folded in: `chunked` now splits a two-byte character; the missing-PNG
+  test shows its stubs and matches atob's `InvalidCharacterError`; f8's block is a runnable `ev` call with the screen
+  name and the synchronous mount stated; Step 8 finishes the first review's suite finding (the gate chain,
+  femoral-confidence fed from it, smoke-accuracy, and the not-run list). The design's timeout bullet was clarified to
+  say what 1.10.0 does on a non-OK body, which its "any other status" bullet already said; nothing built changes.

@@ -242,8 +242,9 @@ fails fast, and its errors can be mapped exactly onto 1.10.0's wording.
 **Error mapping, kept identical to 1.10.0's global `fetch`.** Classification is by `signal.aborted`, not by error name.
 - **The timeout.**
   - The signal is `AbortSignal.timeout(timeoutMs)`.
-  - When it fires, before the headers or during the body, the request is destroyed and the call rejects with
-    `signal.reason`.
+  - When it fires, before the headers or during the body of an OK response, the request is destroyed and the call
+    rejects with `signal.reason`. During the body of any other status it gives `{}` and the status sentence instead,
+    as below (clarified 2026-12-16 to match 1.10.0, which the plan's `e500hang` route pins).
   - That is a `TimeoutError` reading `The operation was aborted due to timeout`, as today.
 - **No response at all.** Any request error before a response arrives (refused, or reset before the headers) rejects
   with `new TypeError('fetch failed')`. The backend's port comes from the dynamic range (49152 and up), which holds
