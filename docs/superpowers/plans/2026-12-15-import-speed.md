@@ -1,0 +1,610 @@
+# Faster bundle import — implementation plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** A bundle import that merges hundreds of films finishes in about half a minute with the Find list on screen,
+instead of tens of minutes, and writes exactly what 1.10.0 writes.
+
+**Architecture:** Four independent cuts. (C) The main process's `measure` handler calls the backend through
+`node:http` in `backend-client.cjs` instead of Electron 44's slow global `fetch`, with 1.10.0's error wording mapped
+exactly. (D) The import reads a stored result's facts through a lean decode in `renderer/viewer/canvas.js` that builds
+no overlay canvas. (A) The import's count is painted in place on the Studies screen instead of rebuilding the 2300-row
+Find list per film. (B) The Find screen's repaint gate is built from one named slot list, and a change to the import
+prompt alone redraws only the bar.
+
+**Tech Stack:** Electron 44, vanilla ES modules (no bundler, no runtime dependencies), `node --test` unit tests, CDP
+smoke suites in `tools/smoke/`. The Python backend is unchanged.
+
+**Spec:** `docs/superpowers/specs/2026-12-15-import-speed-design.md` ("the design"; approved by the owner 2026-12-16).
+Read its Design section's part for your task, and its Anti-goals, before starting.
+
+## Global Constraints
+
+- Work only in the worktree `.claude/worktrees/import-speed`, branch `claude/import-speed`, off `origin/main` @
+  `f9d7179` (v1.10.0). Never touch the main checkout (it holds unrelated uncommitted work) or the
+  `.claude/worktrees/hand-work-reruns` worktree (the owner's test launcher runs from it). This worktree has no
+  `node_modules`: Electron runs from the main checkout's, as the smoke README says.
+- `dependencies` stays empty and `devDependencies` stays exactly `electron` and `electron-builder`. Vanilla ES modules.
+  `renderer/` code never imports a `node:` specifier.
+- No new root file: the measuring code goes into `backend-client.cjs`, which is already in package.json `build.files`,
+  `electron-builder.preview.yml` `files`, `tools/packaging/check_desktop_bundle.cjs` and
+  `test/main-process-syntax.test.js`. Neither allowlist changes.
+- Everything an import writes is identical byte for byte to what 1.10.0 writes for the same library, bundle and choices:
+  studies.json entries, annotation files, stored results, backups, the toast text, the closing counts.
+- No 1.10.0 guard is weakened: `stillPlanned` (P19), the editor holds, the prediction backups and their settling (P20),
+  step 6's single state change with no await (PB4), Exit held while an import runs (`holdClose`), the review-moved line
+  (`mergedQc`), the 60 s measure timeout (FW-3).
+- No visible error or its wording changes: the editor's toasts, a re-run's toast and stored `processingError`, the
+  Failed tooltip, the batch and import closing toasts, the viewer and the preview. Every /measure rejection keeps
+  1.10.0's text exactly: `fetch failed`, `terminated`, `The operation was aborted due to timeout`, the backend's
+  `detail`, `Measurement update failed with status N.`, and the JSON `SyntaxError` text.
+- No failure becomes slower: a dead backend fails each measuring call at once.
+- /measure calls stay one at a time (spec 2026-12-12 §4.8 step 2; `test/import-merge.test.js`).
+- The Find screen's key keeps its 21 slots in today's order; `menuClosedInPlace()` and `bulkClosedInPlace()` rewrite the
+  last two by position.
+- Unit tests: `node --test test/*.test.js` (the glob; the directory form fails on Node 24). 1533 pass at `f9d7179`.
+- Smoke suites run against scratch profiles under `%TEMP%` with synthetic films, checked through DOM, store and file
+  reads. Never take or send a screenshot of a real radiograph. The owner's real library (`%APPDATA%\spine-contour`) is
+  never opened or written; `%TEMP%\spine-contour-gate-1-10-0` is never touched; `%TEMP%\spine-contour-gate-retest` is
+  copied, never modified.
+- Conventional commit prefixes (`feat:`, `fix:`, `test:`, `docs:`, `chore:`), one commit per task, committed by path,
+  each message ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never a bare `git stash`.
+- Nothing is pushed, no PR is opened and nothing is released until the owner says so. The release is 1.10.1.
+
+## Review Focus
+
+1. **The backend is gone or restarting while an import measures or the level editor re-measures.** Each call must fail
+   at once with `fetch failed`, as 1.10.0 does, so an import with a dead backend ends in seconds with every merge named,
+   and Exit is not held for minutes. Pinned in Task 1 (`a refused connection fails at once with fetch failed`).
+2. **The person leaves the Studies screen during an import and comes back** (opens a film, visits Calibration). The
+   in-place painter must do nothing while the screen is unmounted, the fresh screen must show the current count, the
+   import must finish with the same toast, and no page error may occur. Pinned in Task 5 (check f8).
+3. **Unusual /measure responses**: an empty 200 body, a UTF-8 byte-order mark, a body sent in several chunks, a
+   non-ASCII character in the request. Each must resolve or reject exactly as 1.10.0's `fetch` did, and the request's
+   `content-length` must count bytes, not characters. Pinned in Task 1 (the extra parity routes and
+   `the request is a JSON POST of the geometry, sent on a fresh connection`).
+4. **A damaged or missing stored image** (`image_png` or `mask_png` truncated, garbled or absent). The film must fail
+   with `atob`'s own error and wording, as today, in the import (`its stored result could not be read`), the viewer and
+   the preview. Pinned in Task 2 (`base64Bytes throws atob's own error for damaged input`,
+   `decodeStoredImages rejects when the image or the mask is missing`).
+5. **A header menu left open (by keyboard) while a prompt box changes.** The change must rebuild in full, so the menu
+   is drawn again at its column, never left placed against a stale table width. Pinned in Task 4
+   (`barOnlyChange is false while a header menu is open`).
+
+## Planning rulings
+
+- **P1.** Task order: C (Task 1) and D (Task 2) touch no Studies-screen code and go first; A (Task 3) then B (Task 4),
+  because B rebuilds the key line that A changes. The smoke phase that proves A and B is Task 5.
+- **P2.** Names, pinned so tasks agree: `measureGeometry`, `MEASURE_TIMEOUT_MS` (backend-client.cjs); `base64Bytes`,
+  `decodeStoredImages` (canvas.js); `importCountText`, `FIND_KEY_SLOTS`, `barOnlyChange` (exported from
+  `renderer/screens/studies.js`); `paintImportCount` (module-private in studies.js).
+- **P3.** New test files: `test/measure-client.test.js` (Task 1) and `test/stored-images.test.js` (Task 2). The
+  studies.js pure functions are tested in the existing `test/studies.test.js`; the one-canvas test goes in
+  `test/hand-work-run.test.js`, beside the other `storedImageFacts` tests and their harness.
+- **P4.** `watchProgress` in `smoke-bundle.mjs` changes in Task 3, not Task 5: without it, check d1's "Writing" check
+  fails as soon as the count is painted in place.
+- **P5.** The new smoke checks are a phase `f` of `smoke-bundle.mjs` on a fresh profile
+  `%TEMP%\spine-contour-bundle-f`, ids `SP-9410`–`SP-9433` (24 films; no other suite uses them), films under
+  `%TEMP%\spine-contour-bundle-films-f`, bundles under `%TEMP%\spine-contour-bundle-out-f`. Each film becomes a merge
+  the cheap way: marked reviewed, exported, then its local annotation file deleted and its `labelFile` and `reviewedAt`
+  cleared, so the bundle's mark comes back as a reviewed-only merge that reaches the write pass.
+- **P6.** The gate (Task 6) is run by the controller, not an implementer subagent: it reads copies of the owner's
+  library and the owner's bundles.
+
+---
+
+### Task 1: /measure through `node:http`
+
+**Files:**
+- Modify: `backend-client.cjs` (add `measureGeometry`, `MEASURE_TIMEOUT_MS`; export both)
+- Modify: `main.js:227-243` (the `measure` handler and its comment; import `measureGeometry` on line 11)
+- Create: `test/measure-client.test.js`
+
+**Interfaces:**
+- Consumes: nothing from other tasks.
+- Produces: `measureGeometry({ baseUrl: string, geometry: object, timeoutMs?: number }) => Promise<object>` and
+  `MEASURE_TIMEOUT_MS = 60000`, both from `backend-client.cjs`.
+
+- [ ] **Step 1: Write the failing tests** in `test/measure-client.test.js`. Load the module with
+  `createRequire(import.meta.url)('../backend-client.cjs')`, as `test/processing.test.js` does. Start one real
+  `http.createServer` on `127.0.0.1:0` in a `before` hook; close it with `server.closeAllConnections()` and
+  `server.close()` in `after`. The reference is 1.10.0's handler verbatim, with the timeout injectable:
+
+```js
+async function reference(baseUrl, geometry, timeoutMs) {
+  const response = await fetch(`${baseUrl}/measure`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(geometry),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || `Measurement update failed with status ${response.status}.`);
+  }
+  return response.json();
+}
+const outcome = (promise) => promise.then((value) => ({ value }), (error) => ({ name: error?.name, message: error?.message }));
+```
+
+  The server answers by path prefix (each client calls `${base}/<route>` + `/measure` by giving
+  `baseUrl: ${origin}/<route>`):
+  - `ok`: 200, `{"measurements":{"SS":42},"geometry":{}}`;
+  - `e422`: 422, `{"detail":"x"}`;
+  - `e422arr`: 422, `{"detail":[{"loc":["body"],"msg":"bad","type":"value_error"}]}`;
+  - `e500`: 500, `text/plain` body `boom`;
+  - `badjson`: 200, body `{not json`;
+  - `empty`: 200, empty body;
+  - `bom`: 200, the bytes `EF BB BF` then `{"ok":true}`;
+  - `chunked`: 200, `{"a":` then `1}` in two writes 20 ms apart, no content-length;
+  - `hang`: never answers;
+  - `hangbody`: 200 with `content-length: 100`, writes `{"a":`, then stalls;
+  - `reset`: 200 with `content-length: 100`, writes `{"a":`, then `res.socket.destroy()`;
+  - `e500reset`: 500 with `content-length: 100`, writes `{"detail":`, then `res.socket.destroy()`;
+  - `resetnohead`: `req.socket.destroy()` at once;
+  - `echo`: 200, `{"method":…, "headers":…, "body":…}` from the request it read.
+
+```js
+test('measureGeometry matches 1.10.0\'s handler on every route', async () => {
+  const geometry = { vertebrae: { L1: { superior: [[1, 2], [3, 4]] } }, note: 'é' };
+  for (const route of ['ok', 'e422', 'e422arr', 'e500', 'badjson', 'empty', 'bom', 'chunked', 'hang', 'hangbody',
+    'reset', 'e500reset', 'resetnohead']) {
+    const baseUrl = `${origin}/${route}`;
+    const expected = await outcome(reference(baseUrl, geometry, 150));
+    const actual = await outcome(measureGeometry({ baseUrl, geometry, timeoutMs: 150 }));
+    assert.deepEqual(actual, expected, route);
+  }
+});
+
+test('a refused connection fails at once with fetch failed', async () => {
+  const closed = await closedPort(); // listen on 0, read the port, close
+  const baseUrl = `http://127.0.0.1:${closed}`;
+  assert.deepEqual(await outcome(reference(baseUrl, {}, 150)), { name: 'TypeError', message: 'fetch failed' });
+  const started = performance.now();
+  assert.deepEqual(await outcome(measureGeometry({ baseUrl, geometry: {} })), { name: 'TypeError', message: 'fetch failed' });
+  assert.ok(performance.now() - started < 100, 'under 100 ms');
+});
+
+test('MEASURE_TIMEOUT_MS is a minute', () => {
+  assert.equal(MEASURE_TIMEOUT_MS, 60000);
+});
+
+test('the request is a JSON POST of the geometry, sent on a fresh connection', async () => {
+  const geometry = { vertebrae: {}, note: 'é' };
+  const seen = await measureGeometry({ baseUrl: `${origin}/echo`, geometry });
+  assert.equal(seen.method, 'POST');
+  assert.equal(seen.headers['content-type'], 'application/json');
+  assert.equal(seen.headers['content-length'], String(Buffer.byteLength(JSON.stringify(geometry))));
+  assert.equal(seen.headers.connection, 'close');
+  assert.equal(seen.body, JSON.stringify(geometry));
+});
+```
+
+  Expected outcomes the parity test will confirm (they are 1.10.0's): `hang` and `hangbody` reject
+  `TimeoutError: The operation was aborted due to timeout`; `reset` rejects `TypeError: terminated`; `e500reset`
+  rejects `Error: Measurement update failed with status 500.`; `resetnohead` rejects `TypeError: fetch failed`;
+  `badjson` and `empty` reject the same `SyntaxError` message; `bom` resolves `{ ok: true }`.
+
+- [ ] **Step 2: Run the tests to verify they fail.**
+  Run: `node --test test/measure-client.test.js`
+  Expected: FAIL (`measureGeometry` is not a function).
+
+- [ ] **Step 3: Implement `measureGeometry({ baseUrl, geometry, timeoutMs = MEASURE_TIMEOUT_MS })` in
+  `backend-client.cjs`.** Follow the design's part C exactly:
+  - POST `${baseUrl}/measure` through `http.request` with `agent: false`, `content-type: application/json` and
+    `content-length` = `Buffer.byteLength(body)`, body `JSON.stringify(geometry)`.
+  - `const signal = AbortSignal.timeout(timeoutMs)`; on its `abort`, destroy the request. Remove the listener when
+    the call settles. Classify by `signal.aborted`, never by error name.
+  - Collect the body as Buffers; decode once with `new TextDecoder('utf-8').decode(Buffer.concat(chunks))`.
+  - Rejections, in 1.10.0's words: the signal fired (before the headers or during the body) → `signal.reason`; any
+    request error before a response → `new TypeError('fetch failed')`; status 200–299 with a body error →
+    `new TypeError('terminated')`, else `JSON.parse(text)` (a `SyntaxError` passes through); any other status → read
+    and parse the body, any failure there (the signal included) gives `{}`, then
+    `new Error(body.detail || \`Measurement update failed with status ${status}.\`)`.
+  - Export `measureGeometry` and `MEASURE_TIMEOUT_MS` beside the existing three.
+
+- [ ] **Step 4: Point main.js's handler at it.** Keep the not-ready check (`The bundled backend is not ready.`), then
+  `return measureGeometry({ baseUrl: backendBaseUrl, geometry })`. `backendBaseUrl` is read on every call, never captured
+  at load. Rewrite the FW-3 comment above the handler to say the minute now lives in `MEASURE_TIMEOUT_MS` and why the
+  call uses `node:http` (Electron 44's global `fetch` costs about 14 ms a call in the main process; see the design).
+  `const net = require('node:net')` on line 5 stays: `getFreePort` uses it.
+
+- [ ] **Step 5: Run the tests.**
+  Run: `node --test test/measure-client.test.js test/main-process-syntax.test.js test/processing.test.js`
+  Expected: PASS. Then `node --test test/*.test.js`: Expected: PASS, 1533 + 4.
+
+- [ ] **Step 6: Commit.** `git add -- backend-client.cjs main.js test/measure-client.test.js` and commit
+  `feat: measure through node:http, with 1.10.0's error wording`.
+
+---
+
+### Task 2: Stored-image facts without the overlay
+
+**Files:**
+- Modify: `renderer/viewer/canvas.js:66-70` (`bitmapFromBase64`; add `base64Bytes` and `decodeStoredImages`)
+- Modify: `renderer/screens/analysis.js:1062-1070` (`storedImageFacts`) and its import on line 12
+- Create: `test/stored-images.test.js`
+- Modify: `test/hand-work-run.test.js` (one test in its `storedImageFacts` section)
+
+**Interfaces:**
+- Consumes: nothing from other tasks.
+- Produces: `base64Bytes(base64: string) => Uint8Array` and
+  `decodeStoredImages(sidecar) => Promise<{ image, mask, width, height, labels }>`, exported from canvas.js.
+
+- [ ] **Step 1: Write the failing tests** in `test/stored-images.test.js`. Stub globals per test and restore them in a
+  `finally` (the style of `test/hand-work-run.test.js`'s `harness`): `globalThis.document = { createElement }` counting
+  calls, and `globalThis.createImageBitmap = async (blob) => …` recording each Blob and returning
+  `{ width: 400, height: 600, closed: false, close() { this.closed = true; } }`.
+
+```js
+const reference = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+test('base64Bytes gives atob\'s bytes', () => {
+  const all = Uint8Array.from({ length: 256 }, (_, i) => i);
+  const cases = [Buffer.from(all).toString('base64')];
+  for (let n = 0; n <= 6; n += 1) cases.push(Buffer.from(all.subarray(0, n)).toString('base64'));
+  cases.push(Buffer.from(all.subarray(0, 4)).toString('base64').replace(/=+$/, ''), 'QR==', 'QUJ=', ' QU\nJD ');
+  for (const s of cases) assert.deepEqual(base64Bytes(s), reference(s), JSON.stringify(s));
+});
+
+test('base64Bytes throws atob\'s own error for damaged input', () => {
+  for (const bad of ['Q', 'QUJD*', undefined]) {
+    let expected = null;
+    try { atob(bad); } catch (error) { expected = error; }
+    assert.ok(expected, 'atob rejects it');
+    assert.throws(() => base64Bytes(bad), (error) => error.name === expected.name && error.message === expected.message);
+  }
+});
+
+test('decodeStoredImages decodes both PNGs and creates no canvas', async () => {
+  // sidecar: { image_png: <base64 of bytes A>, mask_png: <base64 of bytes B>, labels: { L1: 20 } }
+  const images = await decodeStoredImages(sidecar);
+  assert.equal(created, 0, 'no document.createElement');
+  assert.deepEqual(Object.keys(images).sort(), ['height', 'image', 'labels', 'mask', 'width']);
+  assert.deepEqual([images.width, images.height], [400, 600]);
+  assert.deepEqual(images.labels, { L1: 20 });
+  assert.deepEqual(blobs.map((b) => b.type), ['image/png', 'image/png']);
+  assert.deepEqual(new Uint8Array(await blobs[0].arrayBuffer()), reference(sidecar.image_png));
+  assert.deepEqual(new Uint8Array(await blobs[1].arrayBuffer()), reference(sidecar.mask_png));
+  disposeStudyImages(images);
+  assert.ok(images.image.closed && images.mask.closed);
+});
+
+test('decodeStoredImages gives null labels when the sidecar has none', async () => { /* labels: null */ });
+
+test('decodeStoredImages rejects when the image or the mask is missing', async () => {
+  await assert.rejects(decodeStoredImages({ mask_png: GOOD }));
+  await assert.rejects(decodeStoredImages({ image_png: GOOD }));
+});
+```
+
+  In `test/hand-work-run.test.js`, inside a `harness` body, wrap the stubbed `globalThis.document.createElement` to count:
+
+```js
+test('storedImageFacts creates only imageFacts\' own canvas', async (t) => {
+  const id = 'SP-9176';
+  const { bridge } = makeBridge({ sidecar: SIDECAR });
+  await harness(t, bridge, [segmented(id, lumbar(), { predictionId: 'p1' })], async ({ bitmaps }) => {
+    const create = globalThis.document.createElement;
+    let made = 0;
+    globalThis.document.createElement = (tag) => { made += 1; return create(tag); };
+    await storedImageFacts(id);
+    assert.equal(made, 1);
+    assert.ok(bitmaps.length === 2 && bitmaps.every((bitmap) => bitmap.closed));
+  });
+});
+```
+
+  (`SP-9176` is free in the file's SP-9150..SP-9199 range; pick another free one if a later edit took it.)
+
+- [ ] **Step 2: Run the tests to verify they fail.**
+  Run: `node --test test/stored-images.test.js test/hand-work-run.test.js`
+  Expected: FAIL (`base64Bytes` / `decodeStoredImages` not exported; `made` is 2).
+
+- [ ] **Step 3: Implement in canvas.js.**
+  - `base64Bytes(base64)`: `const binary = atob(base64)`, then a `new Uint8Array(binary.length)` filled by an indexed
+    `charCodeAt` loop. Not `Uint8Array.fromBase64` (other errors, the design says why).
+  - `bitmapFromBase64` uses it; its `createImageBitmap(new Blob([bytes], { type: 'image/png' }))` is unchanged.
+  - `decodeStoredImages(sidecar)`: `Promise.all` of `bitmapFromBase64(sidecar.image_png)` and
+    `bitmapFromBase64(sidecar.mask_png)`, returning
+    `{ image, mask, width: image.width, height: image.height, labels: sidecar.labels ?? null }`. No canvas.
+  - `loadStudyImages` keeps building its overlay as today.
+
+- [ ] **Step 4: `storedImageFacts` uses it.** In analysis.js, `decodeStoredImages(sidecar)` replaces
+  `loadStudyImages(sidecar)`; the rest (`imageFacts`, the `finally` with `disposeStudyImages`) is unchanged. Update its
+  doc comment ("decoded for this call alone, without the viewer's overlay"). `readStoredImages` stays on
+  `loadStudyImages` (a non-goal).
+
+- [ ] **Step 5: Run the tests.**
+  Run: `node --test test/stored-images.test.js test/hand-work-run.test.js test/canvas.test.js`
+  Expected: PASS. Then `node --test test/*.test.js`: Expected: PASS.
+
+- [ ] **Step 6: Commit.** `git add -- renderer/viewer/canvas.js renderer/screens/analysis.js test/stored-images.test.js test/hand-work-run.test.js`
+  and commit `feat: read a stored result's facts without building its overlay`.
+
+---
+
+### Task 3: The import's count updates in place
+
+**Files:**
+- Modify: `renderer/screens/studies.js` (`importProgress`'s comment 663-666; `PROGRESS_PAINT_MS` 1363-1364;
+  `confirmImport` 1422-1439 and 1485-1487; `buildFilterBar`'s import-progress group 2124-2131; the key 2288-2295)
+- Modify: `test/studies.test.js`
+- Modify: `tools/smoke/smoke-bundle.mjs` (`watchProgress`, 1081-1097)
+- Modify: `tools/smoke/README.md:936` (d1's description of the observer)
+
+**Interfaces:**
+- Consumes: nothing from other tasks.
+- Produces: `export function importCountText({ phase, done, total }) => string` in studies.js; the key's
+  `importProgress` slot now holds `importProgress !== null` (Task 4 builds the key from `FIND_KEY_SLOTS` with that
+  value).
+
+- [ ] **Step 1: Write the failing test** in `test/studies.test.js` (import `importCountText` beside the existing
+  imports):
+
+```js
+test('importCountText reads Merging and Writing counts', () => {
+  assert.equal(importCountText({ phase: 'measuring', done: 3, total: 10 }), 'Merging 3 of 10\u2026');
+  assert.equal(importCountText({ phase: 'writing', done: 3, total: 10 }), 'Writing 3 of 10\u2026');
+  for (const phase of ['measuring', 'writing']) {
+    for (const [done, total] of [[0, 0], [0, 1], [1, 1], [562, 562]]) {
+      assert.doesNotThrow(() => importCountText({ phase, done, total }));
+    }
+  }
+});
+```
+
+- [ ] **Step 2: Run it to verify it fails.**
+  Run: `node --test test/studies.test.js`
+  Expected: FAIL (`importCountText` is not exported).
+
+- [ ] **Step 3: Implement the count in place in studies.js.**
+  - `importCountText`: `phase === 'writing'` gives `Writing ${done} of ${total}…`, anything else
+    `Merging ${done} of ${total}…` (U+2026), as `buildFilterBar` writes today. `buildFilterBar`'s import-progress span
+    uses it.
+  - `paintImportCount()` (module-private): look the node up on every call with
+    `mounted?.bar.querySelector('[data-find-key="import-progress"] .studies-progress-text')`; when the node exists and
+    `importProgress` is not null, set its `textContent` to `importCountText(importProgress)`; otherwise do nothing.
+    Keep no reference between calls. Never touch the batch's progress group (`data-find-key="progress"`).
+  - `progress()` stores `importProgress = { phase, done, total }` and calls `paintImportCount()`. Never
+    `refreshTable()`. Delete `PROGRESS_PAINT_MS` and `paintedAt`.
+  - At the start of `confirmImport`'s try: `importing = true`, then the first `importProgress` (when there are
+    merges), then `setFlagsBusy('import')`, so its one notification draws the bar with the count. The
+    `addEventListener` and the `refreshTable()` that follow stay.
+  - At the pass switch (today 1486-1487): assign the writing `importProgress` (or null) as today, then
+    `paintImportCount()` in place of `refreshTable()`.
+  - The key's `importProgress` slot becomes `importProgress !== null`, in the same position.
+  - The rule to keep: every assignment of a non-null `importProgress` is followed by a `paintImportCount()` call; every
+    change between null and non-null is followed by a full rebuild (the start's notification, step 6's `setState`, the
+    `finally`).
+  - Rewrite the comments that describe the per-step object or the throttle: the `importProgress` declaration
+    (663-666), `confirmImport`'s (1422-1424) and the key's (2288-2292).
+
+- [ ] **Step 4: Teach `watchProgress` the in-place count** in `tools/smoke/smoke-bundle.mjs`. Observe
+  `{ childList: true, subtree: true, characterData: true }`. Keep recording each import-progress group in added nodes.
+  Also record, for any mutation whose target (or, for a Text node, the target's `parentElement`) matches
+  `[data-find-key="import-progress"] .studies-progress-text`, that element's `textContent`. This works whether the
+  painter sets `textContent` or a text node's `data`. Update `tools/smoke/README.md:936` to say the observer also reads
+  the count's text as it is painted in place.
+
+- [ ] **Step 5: Run the tests.**
+  Run: `node --test test/*.test.js`
+  Expected: PASS.
+  Then run `smoke-bundle.mjs` phase d as `tools/smoke/README.md` ("Running the bundle suite") gives it.
+  Expected: every check passes, d1's "Merging N of 1… then Writing N of 1…" included.
+
+- [ ] **Step 6: Commit.** `git add -- renderer/screens/studies.js test/studies.test.js tools/smoke/smoke-bundle.mjs tools/smoke/README.md`
+  and commit `feat: paint the import's count in place instead of rebuilding the Find list`.
+
+---
+
+### Task 4: A prompt change redraws only the bar
+
+**Files:**
+- Modify: `renderer/screens/studies.js` (the key in `update()`, 2288-2297; the rebuild below it, 2321-2366)
+- Modify: `test/studies.test.js`
+
+**Interfaces:**
+- Consumes: Task 3's key slot value `importProgress !== null`.
+- Produces: `export const FIND_KEY_SLOTS` (frozen array of 21 names) and
+  `export function barOnlyChange(key, lastKey, menuOpen) => boolean`, both in studies.js.
+
+- [ ] **Step 1: Write the failing tests** in `test/studies.test.js`:
+
+```js
+const SLOTS = ['studies', 'query', 'running', 'confirmingId', 'confirmingSelected', 'confirmingRegion',
+  'editingSubject', 'editingFlags', 'exporting', 'importing', 'pendingImport', 'deletingStudies', 'flagsBusy',
+  'paramSelected', 'batch', 'findSort', 'findFilters', 'confirmingResegment', 'importProgress', 'bulkFlags', 'openMenu'];
+const keyOf = () => FIND_KEY_SLOTS.map((name) => ({ name })); // a distinct object per slot
+const PENDING = SLOTS.indexOf('pendingImport');
+
+test('FIND_KEY_SLOTS names the gate key\'s 21 slots in today\'s order', () => {
+  assert.deepEqual([...FIND_KEY_SLOTS], SLOTS);
+  assert.ok(Object.isFrozen(FIND_KEY_SLOTS));
+  assert.deepEqual(FIND_KEY_SLOTS.slice(-2), ['bulkFlags', 'openMenu']);
+});
+
+test('barOnlyChange is true when only the pendingImport slot differs', () => {
+  const last = keyOf();
+  const key = [...last];
+  key[PENDING] = { name: 'another plan' };
+  assert.equal(barOnlyChange(key, last, false), true);
+});
+
+test('barOnlyChange is false for every other change', () => {
+  const last = keyOf();
+  assert.equal(barOnlyChange(last, null, false), false, 'no last key');
+  assert.equal(barOnlyChange([...last, 1], last, false), false, 'length');
+  assert.equal(barOnlyChange([...last], last, false), false, 'identical');
+  for (let i = 0; i < SLOTS.length; i += 1) {
+    if (i === PENDING) continue;
+    const one = [...last]; one[i] = {};
+    assert.equal(barOnlyChange(one, last, false), false, `${SLOTS[i]} alone`);
+    const two = [...one]; two[PENDING] = {};
+    assert.equal(barOnlyChange(two, last, false), false, `${SLOTS[i]} and pendingImport`);
+  }
+});
+
+test('barOnlyChange is false while a header menu is open', () => {
+  const last = keyOf();
+  const key = [...last]; key[PENDING] = {};
+  assert.equal(barOnlyChange(key, last, true), false);
+});
+```
+
+- [ ] **Step 2: Run them to verify they fail.**
+  Run: `node --test test/studies.test.js`
+  Expected: FAIL (`FIND_KEY_SLOTS` / `barOnlyChange` not exported).
+
+- [ ] **Step 3: Implement the slot list and the rule.**
+  - `FIND_KEY_SLOTS = Object.freeze([...])` with the 21 names above, in that order.
+  - `barOnlyChange(key, lastKey, menuOpen)`: true only when both are arrays of the same length, the slot at
+    `FIND_KEY_SLOTS.indexOf('pendingImport')` differs (`!==`), every other slot is `===`, and `menuOpen` is false.
+  - In `update()`, build the key from the list: an object holding each slot's value under its name (the values of
+    today's array, with `importProgress: importProgress !== null`), then
+    `const key = FIND_KEY_SLOTS.map((name) => values[name])`. Keep the `sameKey` early return. Compute
+    `barOnlyChange(key, lastKey, openMenu !== null)` before `lastKey = key`.
+  - When it is true, take the bar-only path: the focus snapshot, `mount(barHost, buildFilterBar(live, visible))`, the
+    focus restore by `data-find-key` (with its fallback to Segment), then `placeFlagsPopup()` and `placeBulkFlags()`.
+    It does NOT clear `flagsPopup`, does not carry `scrollLeft`, does not mount the table and does not call `placeMenu`.
+    Everything else is the full path, unchanged. How the two paths share code is the builder's choice.
+  - Update the key's comment (2280-2292) to say the list is `FIND_KEY_SLOTS`, that the last two slots are rewritten by
+    position, and that a change to `pendingImport` alone, with no header menu open, redraws only the bar.
+
+- [ ] **Step 4: Run the tests.**
+  Run: `node --test test/*.test.js`
+  Expected: PASS.
+  Then run `smoke-studies.mjs` and `smoke-reviewer.mjs` as their README sections give them. Expected: every check
+  passes, smoke-studies 20.16 (M4) and 21.5 and smoke-reviewer section 2 (R16) included: they pin the last two slots.
+
+- [ ] **Step 5: Commit.** `git add -- renderer/screens/studies.js test/studies.test.js` and commit
+  `feat: an import prompt change redraws only the bar`.
+
+---
+
+### Task 5: Smoke phase f, and every suite the change touches
+
+**Files:**
+- Modify: `tools/smoke/smoke-bundle.mjs` (phase `f`: constants, setup, checks, cleanup, the phase switch and header)
+- Modify: `tools/smoke/README.md` ("Running the bundle suite": phase f's run lines and description)
+
+**Interfaces:**
+- Consumes: Tasks 1-4 as built; the existing helpers `writeFilm`, `injectSegmented` (generalize it to take a file name
+  and path, default phase d's), `openFromRow`, `markReviewedD`, `exportAll`, `importFrom`, `confirm`, `watchProgress`,
+  `progressSeen`, `promptText`, `findTab`, `setStore`, `viaScreen`, `cdp.rect`, `cdp.click`, `cdp.key`. Note
+  `exportAll` slices the path by the two-study toast's length: give it the count, or match the path by pattern.
+- Produces: phase f, run as the other phases are, on profile F (P5).
+
+- [ ] **Step 1: Set up 24 merges (f1).** On a fresh profile F, for each of `SP-9410`–`SP-9433`: `writeFilm` with its
+  own shade and caption, `injectSegmented`, `openFromRow`, `markReviewedD`. Check: 24 Reviewed studies, each with a
+  label file. `exportAll` into OUT_F; check the toast names 24 studies. Then make them merges (`unmerge()`): delete each
+  one's label file under LABELS and clear its `labelFile` and `reviewedAt` through the store. Check:
+  `importFrom(bundle)` gives `promptText(bundle, { merge: 24 })`; cancel it. If the prompt reads otherwise, the setup is
+  wrong: fix the setup, not the app, and note it in the Ledger.
+
+- [ ] **Step 2: f2, measuring.** One warm-up `window.spineContour.measure(request)`, then 100 sequential calls with the
+  request `injectSegmented` sends (BODIES, S1, CIRCLES). Check: under 600 ms in total. Log the time.
+
+- [ ] **Step 3: f3, opening the prompt.** `findTab()`, then attach an observer on `.studies-table-host` (childList)
+  counting added `.studies-table` nodes, then `viaScreen('m.importBundleFrom(…)')`. Check: exactly 2, and the prompt
+  reads `promptText(bundle, { merge: 24 })`.
+
+- [ ] **Step 4: f4–f6, the prompt redraws only the bar.** With the prompt up, attach a MutationObserver on
+  `.studies-table-host` (childList, subtree) and keep the `.studies-table` node and its first row. For each case below,
+  check after it: zero mutations recorded, and `.studies-table` and its first row are the same nodes.
+  - f4a: a trusted CDP mouse click (`cdp.rect` of the control's `<label>`, then `cdp.click`) on each of
+    `import-levels`, `import-marks`, `import-comments`, `import-flags`, `import-models`, twice: after the first the box
+    reads toggled, after the second as it started and the prompt text equals the original; focus is on the box after
+    each.
+  - f4b: a CDP click on `import-conflict-library`, `import-conflict-bundle`, `import-conflict-newer`: each reads
+    pressed alone (`aria-pressed`), focus on it, the prompt text unchanged (this bundle has no conflicts).
+  - f4c: with focus on `import-marks`, `cdp.key(' ', { typed: true })` twice: toggled, then back.
+  - f4d: set `.studies-table`'s `scrollLeft` to its maximum, click `import-comments`' label twice: `scrollLeft`
+    unchanged.
+  - f5: a CDP click on Cancel (`import-cancel`): the prompt is gone, `[data-find-key="import-bundle"]` is enabled and
+    focused.
+  - f6: open the prompt again (`importFrom`, then re-attach the observer), CDP-click the Parameters tab, then the Find
+    tab: the prompt is withdrawn and the normal bar shows (`[data-find-key="export-bundle"]` present, no prompt text).
+
+- [ ] **Step 5: f7, the import.** Open the prompt again. Attach the `.studies-table-host` childList observer counting
+  added `.studies-table` nodes, and `watchProgress()`, before `confirm()`. Time from the call to the toast. Check:
+  - exactly 3 `.studies-table` nodes added; `.studies-table-host` still connected;
+  - the toast is `Imported 0 studies, merged 24, skipped 0`;
+  - every count text matches `/^(Merging|Writing) \d+ of 24…$/`, every Merging comes before every Writing,
+    `Writing 0 of 24…` is among them and the last is `Writing 24 of 24…`; no import-progress group is left after;
+  - the 24 studies read Reviewed again. Log the time.
+  The count of 3 assumes no level editor, measurement draft or film window names a phase-f film when Import is
+  pressed: each would notify the store in step 6 after `importProgress` became null and add one rebuild, as it does in
+  1.10.0. Check that precondition before `confirm()`.
+
+- [ ] **Step 6: f8, leaving the screen mid-import** (Review Focus 2). `unmerge()` again; open the prompt; start
+  `m.confirmImport()` without awaiting it (keep the promise on `window.__bundle`); wait for the first count text; set
+  the store's screen to Calibration; wait 200 ms; `findTab()`. Check: the promise resolves, the toast is
+  `Imported 0 studies, merged 24, skipped 0`, `cdp.errors` gained nothing, any count text recorded after the return
+  matches the f7 pattern, and the 24 studies read Reviewed.
+
+- [ ] **Step 7: Cleanup and the README.** Phase f removes its own studies, sidecars, records, films and bundles in a
+  `finally`, as phases d and e do. Add `f` to the phase switch, the header comment and the README's run sequence and
+  phase list (with its check count).
+
+- [ ] **Step 8: Run every suite the change touches**, each as its README section gives it, and record the counts in the
+  Ledger:
+  - `smoke-bundle.mjs` phases a, b, c, d, e and f;
+  - `smoke-resegment.mjs` (re-runs measure through the new handler);
+  - `smoke-levels.mjs` (the level editor's measure queue);
+  - `smoke-studies.mjs` and `smoke-reviewer.mjs`;
+  - `node --test test/*.test.js`.
+  Expected: every check passes.
+
+- [ ] **Step 9: Commit.** `git add -- tools/smoke/smoke-bundle.mjs tools/smoke/README.md` and commit
+  `test: smoke phase f for the faster import`.
+
+---
+
+### Task 6: The gate on copies of the owner's library (the controller runs it)
+
+No code changes. Results go in the Ledger. DOM, store and file reads only; no screenshot.
+
+- [ ] **Step 1: Copy A, the Dec 15 export.** Copy `%TEMP%\spine-contour-gate-retest` to a fresh
+  `%TEMP%\spine-contour-speed-gate-a`. Launch this worktree's app on it with `tools/smoke/launch.mjs`
+  (`SPINE_CONTOUR_USER_DATA` set). With the Find list on screen, `importBundleFrom` the Dec 15 export
+  (`%USERPROFILE%\Downloads\spine-contour-export-2026-12-15-1657`), tick Model results from the bundle and press keep
+  the bundle's in the prompt, and time `confirmImport` from the call to the closing toast. Quit.
+  Expected: under 45 s; the toast is the one the 1.10.0 profiling run recorded.
+
+- [ ] **Step 2: Compare A with 1.10.0's result** in `%TEMP%\spine-contour-speed-profile`: every study in studies.json
+  equal, all 562 annotation files byte-equal, all 2165 stored results byte-equal, no backup left aside.
+  Expected: identical.
+
+- [ ] **Step 3: Copies B and C, the Dec 4 bundle with the defaults.** Two fresh copies of the gate-retest library.
+  Copy C: import the Dec 4 bundle (under `%TEMP%\spine-contour-gate-bundle\`) with 1.10.0, from a detached scratch
+  worktree at `f9d7179` (graphs copied in as for this worktree; switch to Calibration right after Import to keep it
+  short). Copy B: the same import with this branch, the Find list on screen, timed. Compare B with C as in Step 2.
+  Expected: identical; B under 30 s.
+
+- [ ] **Step 4: Record** the times, the toasts, the comparisons and anything that did not run in the Ledger. Remove
+  the scratch worktree.
+
+---
+
+### Task 7: The owner's test, then the release (only on the owner's say-so)
+
+- [ ] **Step 1: The owner's test.** A fresh copy of the gate-retest library and a launcher in
+  `C:\Users\codyj\Spine Contour Desktop\` (as `Launch hand-work test.cmd` is made) pointing at this worktree and that
+  copy. The owner imports with the Find list on screen and reports.
+- [ ] **Step 2: On the owner's say-so:** `git fetch origin --tags`; confirm the latest tag is still `v1.10.0` (if it
+  moved, merge `origin/main` and re-run Task 5's suites). Bump to 1.10.1: `package.json:3` and
+  `renderer/data/version.js:2` together; a `## 1.10.1` section at the top of `CHANGELOG.md` ending with
+  `[Release notes](docs/releases/1.10.1.md)`; `docs/releases/1.10.1.md` in `docs/releases/1.10.0.md`'s layout (what
+  changed, What is not known, Verification with the counts and what was not run, "These are software checks, not
+  clinical validation.", Compatibility: no record or store schema change); the README link; a dated head paragraph in
+  `CLAUDE.md`.
+- [ ] **Step 3:** `node --test test/*.test.js`. Expected: PASS, including `test/version.test.js`.
+- [ ] **Step 4:** Commit `chore: release 1.10.1`. Push the branch and open the PR only when the owner says so. There is
+  no gh CLI; the owner merges in the browser with Create a merge commit, which publishes.
+
+---
+
+## Ledger
+
+Rulings, counts and review notes made during execution go here, in order, each dated.
