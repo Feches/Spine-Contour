@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDate, matchesQuery, newStudy, studyFromFile } from '../renderer/screens/studies.js';
+import { formatDate, importCountText, matchesQuery, newStudy, studyFromFile } from '../renderer/screens/studies.js';
 
 test('formatDate renders a short month/day/year', () => {
   // Noon UTC renders as the same calendar day from UTC-12 to UTC+11, so this holds on the
@@ -147,4 +147,14 @@ test('matchesQuery finds a study by its subject, timepoint or film date', () => 
   assert.equal(matchesQuery(study, 'post-op'), false);
   // Null fields on an older record never throw and never match.
   assert.equal(matchesQuery({ id: 'SP-1001', view: 'Standing lateral', subjectId: null, timepoint: null, filmDate: null }, 'null'), false);
+});
+
+test('importCountText reads Merging and Writing counts', () => {
+  assert.equal(importCountText({ phase: 'measuring', done: 3, total: 10 }), 'Merging 3 of 10\u2026');
+  assert.equal(importCountText({ phase: 'writing', done: 3, total: 10 }), 'Writing 3 of 10\u2026');
+  for (const phase of ['measuring', 'writing']) {
+    for (const [done, total] of [[0, 0], [0, 1], [1, 1], [562, 562]]) {
+      assert.doesNotThrow(() => importCountText({ phase, done, total }));
+    }
+  }
 });

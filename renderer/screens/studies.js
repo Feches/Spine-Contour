@@ -661,8 +661,10 @@ let importing = false;
 let pendingImport = null;
 let importButton = null;
 // (Plan 2026-12-12 Task 10; design section 3) The confirm's progress while it measures and writes the merged films,
-// `{ phase: 'measuring' | 'writing', done, total }`, else null. A NEW object at each step, listed in update()'s key
-// BEFORE bulkFlags (the key's last two slots are rewritten in place by position). Only confirmImport sets it.
+// `{ phase: 'measuring' | 'writing', done, total }`, else null. Only confirmImport sets it. (2026-12-15, import-speed
+// design A) Each step's count is painted in place on the bar (paintImportCount), never by a rebuild: update()'s key
+// holds only whether it is null, BEFORE bulkFlags (the key's last two slots are rewritten in place by position), so the
+// Find list is rebuilt when the count appears or goes, not at each step.
 let importProgress = null;
 // (2026-10-19, header filters; spec section 3.2) The column whose header menu is open, or null: one menu at a time.
 // Module scope like confirmingId and listed in update()'s key with it. `menuShows` is what the open menu was last
@@ -1360,8 +1362,22 @@ const BACKUP_FAILED = 'its saved segmentation could not be read';
 const NOT_PLACED = 'its files could not be placed';
 const RESTORE_FAILED = 'its own stored result could not be put back';
 const IMPORT_STOPPED = 'The import stopped part-way. Import the bundle again to finish it.';
-// The least time between two redraws of the import's count (see confirmImport's progress).
-const PROGRESS_PAINT_MS = 200;
+
+// (2026-12-15, import-speed design A) The import's count as the bar shows it: `Writing 3 of 10…` in the write pass,
+// `Merging 3 of 10…` otherwise. buildFilterBar's import-progress group and paintImportCount both use it, so the two
+// never disagree.
+export function importCountText({ phase, done, total }) {
+  return phase === 'writing' ? `Writing ${done} of ${total}…` : `Merging ${done} of ${total}…`;
+}
+
+// The import's count painted in place, with no rebuild. The node is looked up on every call and never kept, because any
+// rebuild or navigation replaces it; nothing happens while the Studies screen is not mounted or the bar shows no count
+// (a batch's progress takes its place). The batch's own progress group (`data-find-key="progress"`), which has the same
+// text class, is never touched.
+function paintImportCount() {
+  const node = mounted?.bar.querySelector('[data-find-key="import-progress"] .studies-progress-text');
+  if (node && importProgress !== null) node.textContent = importCountText(importProgress);
+}
 
 // The prompt's Import, exported for the smoke suite (PB7). (Plan 2026-12-12 Task 10; design section 4.8, P7, P19, P20,
 // PB4) In this order:
@@ -1419,23 +1435,22 @@ export async function confirmImport() {
     event.returnValue = false;
     showToast(`${REVIEW_IMPORTING}.`);
   };
-  // A new importProgress at every step; the bar is redrawn at most every PROGRESS_PAINT_MS and at each pass's last step,
-  // because each redraw rebuilds the whole Find list (2300 rows in the owner's library) and a pass of films that need
-  // no measuring call steps without yielding.
-  let paintedAt = 0;
+  // (2026-12-15, import-speed design A) The import's count at every step is painted in place (paintImportCount), never
+  // by refreshTable(): a rebuild redraws the whole Find list (2300 rows in the owner's library). The rule to keep:
+  // every assignment of a non-null importProgress is followed by a paintImportCount() call (at the start, where it was
+  // null, the rebuild draws it), and every change between null and non-null by a full rebuild (the start's
+  // notification, step 6's setState, the finally).
   const progress = (phase) => (done, total) => {
     importProgress = { phase, done, total };
-    const now = Date.now();
-    if (done < total && now - paintedAt < PROGRESS_PAINT_MS) return;
-    paintedAt = now;
-    refreshTable();
+    paintImportCount();
   };
   // (2026-11-16, the final review, M6) The locks are set inside the try, so only its finally can be the one to end them.
   try {
     importing = true;
+    // The first count is set before the flags lock, so that lock's one store notification draws the bar with it.
+    if (merges.length > 0) importProgress = { phase: 'measuring', done: 0, total: merges.length };
     setFlagsBusy('import');
     window.addEventListener('beforeunload', holdClose);
-    if (merges.length > 0) importProgress = { phase: 'measuring', done: 0, total: merges.length };
     refreshTable();
     // (2026-11-16, the final review, I1) A flag update still walking its films ends before the placement replaces any
     // record, so no older local record plus new flags can be written over a record the bundle has just placed.
@@ -1484,7 +1499,8 @@ export async function confirmImport() {
 
       const toWrite = merges.filter((item) => kept.has(item.id));
       importProgress = toWrite.length > 0 ? { phase: 'writing', done: 0, total: toWrite.length } : null;
-      refreshTable();
+      // In place, like each step. With nothing to write the count stays up until step 6's state change takes it away.
+      paintImportCount();
       const written = await writeMerges(toWrite, measured, {
         imageFacts: storedImageFacts, replaceLabelRecord, getState, held: editorHoldsEdits, onProgress: progress('writing'),
       });
@@ -2124,11 +2140,10 @@ export function render(state) {
     if (importProgress && !live.batch) {
       // (Plan 2026-12-12 Task 10; design section 3) The import's own count while it measures and writes the merged
       // films. No Stop: the import runs to its one state change (PB4), and the window refuses to close meanwhile.
-      const { phase, done, total } = importProgress;
+      // (2026-12-15) Each later step rewrites the text in place (paintImportCount).
       action = el('div', { class: 'studies-progress', 'data-find-key': 'import-progress' },
         el('span', { class: 'studies-progress-spinner', 'aria-hidden': 'true' }),
-        el('span', { class: 'studies-progress-text' },
-          phase === 'writing' ? `Writing ${done} of ${total}…` : `Merging ${done} of ${total}…`));
+        el('span', { class: 'studies-progress-text' }, importCountText(importProgress)));
     } else if (live.batch) {
       // Batch count plus live backend stages. Stop finishes the film in flight;
       // the sidebar can also cancel the current image and stop the batch.
@@ -2289,10 +2304,12 @@ export function render(state) {
     // menuClosedInPlace() below rewrites that one slot when an outside press closes the menu without a
     // rebuild. (2026-12-12, plan Task 8) confirmingResegment is module scope too, and sits BEFORE bulkFlags:
     // bulkClosedInPlace() and menuClosedInPlace() rewrite the last two slots by position. (Plan 2026-12-12 Task 10)
-    // importProgress likewise, after confirmingResegment: a new object at each step of the import's count.
+    // importProgress likewise, after confirmingResegment, as `importProgress !== null` (2026-12-15, import-speed design
+    // A): the count itself is painted in place (paintImportCount), so a step of the import rebuilds nothing; only the
+    // count appearing or going does.
     const key = [live.studies, live.query, live.running, confirmingId, confirmingSelected, confirmingRegion, editingSubject,
       editingFlags, exporting, importing, pendingImport, live.deletingStudies, live.flagsBusy, live.paramSelected, live.batch,
-      live.findSort, live.findFilters, confirmingResegment, importProgress, bulkFlags, openMenu];
+      live.findSort, live.findFilters, confirmingResegment, importProgress !== null, bulkFlags, openMenu];
     if (sameKey(key, lastKey)) return;
     lastKey = key;
     // The summary always describes the whole library, not the filtered view, and counts with

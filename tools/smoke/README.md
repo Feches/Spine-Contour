@@ -933,8 +933,9 @@ changed in this library before it is imported back.
   further, saved later. The prompt reads `1 to merge (1 conflict).` with the focus on Cancel; its five option boxes
   (`Hand-edited levels from the bundle`, `Review marks`, `Comments`, `Flags` ticked, `Model results from the bundle
   (replace this library's)` not) and the choice `Same level edited on both sides:` with `keep the newer` pressed (P21).
-  `keep this library's` pressed alone, Import, a MutationObserver over the bar catching every count it drew (`Merging
-  N of 1…` then `Writing N of 1…`, nothing else), the toast `Imported 0 studies, merged 1, skipped 0 · 1 conflict
+  `keep this library's` pressed alone, Import, a MutationObserver over the bar catching every count it drew, from the
+  nodes each repaint adds and from the count's text as it is painted in place between repaints (`Merging N of 1…`
+  then `Writing N of 1…`, nothing else), the toast `Imported 0 studies, merged 1, skipped 0 · 1 conflict
   settled: kept this library's`, the study and its record holding this library's L4 and the bundle's L2. L2 reverted
   again, a fresh import settled by `keep the bundle's` (`… kept the bundle's`, both levels the bundle's). The same
   bundle again: `Nothing to import: already in the library: merge-conflict.png`, no prompt (HW15).

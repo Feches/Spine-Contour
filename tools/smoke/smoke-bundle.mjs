@@ -1078,19 +1078,27 @@ const P21 = {
   confirm: { label: 'Import', disabled: false },
 };
 
-// Every text the import's count shows while a confirm runs, read from the nodes each repaint adds: a MutationObserver
-// keeps them all, however quickly the next repaint replaces them.
+// Every text the import's count shows while a confirm runs, read from the nodes each repaint adds and (2026-12-15,
+// import-speed design A) from the count's text as it is painted in place between repaints: a MutationObserver keeps
+// them all, however quickly the next repaint replaces them. The in-place read takes any mutation whose target (or, for
+// a Text node, its parent element) is the count's text, so it holds whether the painter sets textContent or a text
+// node's data.
 const watchProgress = () => ev(`(() => {
   const b = window.__bundle;
   b.progress = [];
+  const COUNT = '[data-find-key="import-progress"] .studies-progress-text';
   const take = (node) => {
     if (!(node instanceof Element)) return;
     const hits = node.matches('[data-find-key="import-progress"]') ? [node] : [...node.querySelectorAll('[data-find-key="import-progress"]')];
     for (const hit of hits) b.progress.push((hit.querySelector('.studies-progress-text') ?? hit).textContent);
   };
+  const painted = (record) => {
+    const target = record.target instanceof Text ? record.target.parentElement : record.target;
+    if (target instanceof Element && target.matches(COUNT)) b.progress.push(target.textContent);
+  };
   b.progressObserver?.disconnect();
-  b.progressObserver = new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach(take)));
-  b.progressObserver.observe(document.body, { childList: true, subtree: true });
+  b.progressObserver = new MutationObserver((records) => records.forEach((r) => { painted(r); r.addedNodes.forEach(take); }));
+  b.progressObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   return true;
 })()`);
 const progressSeen = () => ev('(() => { window.__bundle.progressObserver?.disconnect(); return window.__bundle.progress.slice(); })()');
