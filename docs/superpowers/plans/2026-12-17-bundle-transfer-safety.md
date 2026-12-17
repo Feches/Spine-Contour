@@ -660,3 +660,62 @@ The 1.10.1 release notes and CHANGELOG describe both. Push, PR and release only 
       budget.
     - The README's Re-segment paragraph and docs/bundles.md's "Segment and Re-segment among them" are reworded for
       C7.
+
+- 2026-12-17, build record (subagent-driven; one implementer and one review workflow per task, the reviewer's findings
+  challenged by a second agent).
+  - Commits: Task 1 `439d5c5`, `9bba564`; Task 2 `224d4a3`, `f9f21b9`; Task 3 `b6ba67f`, `3ce9bba`, `93edfd0`;
+    Task 4 `9887912`; Task 5 `b6105cc`; final-review fix wave `a2dbb9b`, `65550ff`, `463b46e`, `0abda07`.
+  - Every task review was spec compliant and approved. Refuted: Task 2's "stat errors read as missing" (Windows stat
+    of an ACL-denied folder still succeeds) and "an extra stat per entry is slow" (about 55 ms per 2300 entries).
+  - Task 5's counts (plan Step 3): smoke-bundle g 15/15, a 19/19, b 24/24, c 38/38, d 51/51, e 9/9, f 46/46;
+    smoke-resegment 35/35 with check 9 rewritten for C7.
+  - Sweep of every other suite at `b6105cc`: no regression. Every count matches the import-speed plan's sweep at
+    `de7e07d`, including its four failures that predate this plan (smoke-studies 305/309 after smoke-parameters and
+    309/309 alone, smoke-seeding 34/36, smoke-gate3 25/26, smoke-global-sva stopped after 2 of 21). smoke-flags-scale
+    read 34/35 once (a 400-film keystroke at 150.9 ms against a 150 ms ceiling) and 35/35 on a fresh re-run.
+  - Final whole-branch review (`f9866ef..b6105cc`): ready with fixes, and no correctness defect in the code.
+    - F1: the contract did not match the code. Fixed.
+    - F2: docs/bundles.md and this plan's line 232 called every ` (incomplete)` folder unfinished, which contradicts
+      C2. Fixed.
+    - F3, raised to important: on Windows, any open file inside a folder stops that folder's rename. A sync client
+      uploading an export to a OneDrive Desktop or Documents folder may hold files open for minutes. Ruling R10:
+      the rename-failed export toast now stays until it is clicked or the next toast replaces it
+      (`showToast(message, { sticky: true })`). The retry budget stays at 5 × 200 ms. Nobody measured an export into
+      a synced folder, because that would upload to the owner's cloud; it is an optional step in the owner's test.
+    - The fix wave's scoped re-review was clean. Unit 1582/1582. smoke-bundle g 15/15 and f 46/46, and smoke-studies
+      309/309 alone, after the fix.
+  - Gate (Task 6) at `0abda07`, on fresh copies of the owner's library as of 2026-12-12. An independent agent then
+    re-checked every claim from the files on disk.
+    - The Dec 15 export (all five boxes, keep the bundle's, the 2300-row Find list on screen) gave "562 to merge ·
+      59 flags only" and the toast `Imported 0 studies, merged 562, flagged 59, skipped 0` in 22.6 s (target under
+      45 s). The result is byte-identical to 1.10.0's: studies.json, labels 562/562, predictions 2165/2165,
+      calibrations 3/3, preferences and performance, and no backups.
+    - The Dec 4 bundle (defaults) gave "384 to merge · 94 flags only" and the toast `Imported 0 studies, merged 384,
+      flagged 94, skipped 0 · 186 back in To Review` in 13.5 s (target under 30 s). The result is byte-identical to
+      1.10.0's.
+    - A full export of 2300 took 32.7 s. The folder was named ` (incomplete)` while it was written and was renamed
+      at the end, leaving one folder. The toast was plain. The manifest has 2300 rows, every folder and film is
+      present, and every hash matches.
+    - The owner's cut zip (1777 of 2300 folders), imported into an empty profile:
+      - The bar painted `Reading the bundle…` through `Reading 2300 of 2300…` (35.5 s).
+      - The prompt read `… 1777 to add · 523 missing.`, then the films-stay sentence and the 523-film sentence.
+      - The toast was `Imported 1777 studies, merged 0, skipped 523 (missing from the bundle folder: ` plus five
+        names and `, …)`.
+      - The library then held 1777 studies.
+    - The round trip of the full export into a second empty profile gave `2300 to add.` and the toast `Imported 2300
+      studies, merged 0, skipped 0`.
+    - No console errors in any run.
+  - Not run:
+    - The owner's test (Task 7).
+    - An export into a OneDrive-synced folder.
+    - A smoke check that makes a rename fail. The sticky path is covered by unit tests and one manual DOM check.
+    - macOS.
+  - Rulings R1–R13 and the deferred minors are in the build's ledger and in the report to the owner. Deferred, all
+    minor:
+    - Real-timer timing asserts in the rename-retry tests could flake under heavy load. They were measured robust
+      at 1.5× CPU oversubscription.
+    - One 122-character line in docs/bundles.md.
+    - Phase g's cleanup repeats phase f's.
+    - smoke-bundle's `manifestNames` hides its read error in a failing check's detail.
+    - The sticky toast has no "click to dismiss" hint and no Escape key.
+    - The contract's data/bundle.js export list and planImport signature were stale before this plan.
