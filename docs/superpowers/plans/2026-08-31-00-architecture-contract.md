@@ -67,9 +67,9 @@ preload.js                        contextBridge surface; grew in plans 05–06
 store-io.js                       (plan 05) disk I/O for the study store and the prediction sidecars — CommonJS
 bundle-io.js                      (2026-10-15, annotation bundles) the bundle's file I/O and the three path validators
                                   (isStudyId and isLabelFileName, which main.js imports for its sidecar and label paths;
-                                  isSafeName, the bundle code's own); exportBundle, readBundle, hashFiles, placeImport —
-                                  CommonJS, required only by main.js, imports store-io.js; listed in BOTH
-                                  electron-builder allowlists
+                                  isSafeName, the bundle code's own); exportBundle, readBundle, hashFiles, placeImport;
+                                  (2026-12-17) FOLDER_MISSING, WORKING_SUFFIX and throttledProgress — CommonJS, required
+                                  only by main.js, imports store-io.js; listed in BOTH electron-builder allowlists
 scan-folder.js                    (plan 06) recursive film discovery for the Workspace folder scan — CommonJS, node:fs only,
                                   required by main.js; listed in BOTH electron-builder allowlists
 tools/smoke/                      (plan 05) CDP smoke harness: launch.mjs, cdp-lib.mjs, cdp.mjs, smoke-*.mjs — dev only, not packaged
@@ -253,8 +253,8 @@ renderer/                         (new)
                                   comment; pure
   data/bundle.js                  (2026-10-15, annotation bundles) the planner: BUNDLE_SCHEMA, bundleFolderName, studyFolderName,
                                   localFilmHash, planExport, exportMessage, planImport, applyImport, importPromptText, importMessage,
-                                  nothingToImportMessage; imports only data/persistence.js, data/label-record.js and data/labels.js;
-                                  pure (the 2026-10-15 bundle amendment below)
+                                  nothingToImportMessage, (2026-12-17) FOLDER_MISSING; imports only data/persistence.js,
+                                  data/label-record.js and data/labels.js; pure (the 2026-10-15 bundle amendment below)
   data/contours.js                (2026-10-10) a level's outline in the label mask (traceLabel, simplify, levelContours), for the
                                   record's contour; pure
 
@@ -524,7 +524,7 @@ export async function deletePrediction(id)      // → void   (plan 06) removes 
 export async function saveCsv(request)          // → string|null  absolute path, null if cancelled
 export async function openExternal(url)         // → void
 export async function exportBundle(request)     // → {path, written, filmsMissing, notRead, renamed, finalName}   (2026-10-15) request {parent, name, entries, appVersion}; writes only inside the folder the person chose; (2026-12-17) written under `<name> (incomplete)` and renamed when complete
-export async function readBundle(dir, { onProgress } = {}) // → {manifest, entries}   (2026-10-15) reads a bundle folder; rejects when it is not one or is newer; (2026-12-17) onProgress(done, total)
+export async function readBundle(dir)           // → {manifest, entries}   (2026-10-15) reads a bundle folder; rejects when it is not one or is newer
 export async function hashFilms(paths)          // → {[path]: string|null}   (2026-10-15) SHA-256 hex of each film, null when unreadable; at most 500 paths
 export async function importBundle(request)     // → {placed, skipped, failed}   (2026-10-15) request {dir, actions}; the one bundle function gated by assertWritable (rejects after disablePersistence)
 ```
@@ -1855,9 +1855,12 @@ local file I/O through native pickers and make no network call (B9).
 
 **`bundle-io.js`** (root, CommonJS; `node:fs`, `node:fs/promises`, `node:crypto`, `node:stream`, `node:stream/promises`,
 `node:path`; imports `writeJsonAtomic` and `readJsonOrNull` from `store-io.js`; required only by `main.js`; **listed in
-both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLabelFileName`, `isSafeName`,
-`exportBundle`, `readBundle`, `hashFiles`, `placeImport`. Its `BUNDLE_SCHEMA` equals the renderer's, pinned by a test
-(S11). Every error it throws is a sentence a person can read: no errno code and no path.
+both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `FOLDER_MISSING`, `WORKING_SUFFIX`, `isStudyId`,
+`isLabelFileName`, `isSafeName`, `exportBundle`, `readBundle`, `throttledProgress`, `hashFiles`, `placeImport`
+(`FOLDER_MISSING`, `WORKING_SUFFIX` and `throttledProgress` since 2026-12-17). Its `BUNDLE_SCHEMA` equals the
+renderer's, pinned by a test (S11), and so does its `FOLDER_MISSING` (`folder missing`). `WORKING_SUFFIX` is
+` (incomplete)`, the working folder's suffix. Every error it throws is a sentence a person can read: no errno code and
+no path.
 
 - **The validators moved here** (PB1). `isStudyId(id)` is `/^SP-\d{4,}$/` with the number at least 1000 (the rule
   `main.js`'s `REAL_STUDY_ID` held), `isLabelFileName(name)` the bare `<name>.label.json` rule (`main.js`'s `LABEL_FILE`),
@@ -1949,7 +1952,8 @@ screen: **`hasStashedEditor` is evaluated by the screen** and handed in as the `
   manifest order. **Matching is by film hash and never by file name alone** (B4): the entry's `film_sha256` when it is a
   64-hex digest, else the digest of its study's own result (`localFilmHash`, S20), against `localHashes[id]`; failing
   both, its record's `image.sha256` against `localRecords[id].image_sha256` of a local study of the same `fileName`
-  (S22). **The rule** (B4, PB8): `malformed` when the entry has `problems`, no study, or `validate` rejects its
+  (S22). **The rule** (B4, PB8): (2026-12-17) `missing from the bundle folder` when the entry's `problems` include
+  `folder missing` (`FOLDER_MISSING`), else `malformed` when the entry has `problems`, no study, or `validate` rejects its
   `study.json`; `add` with no local match; `being edited` when the match is in `editing`; `update` when the bundle has a
   record and the match has none, or both parse and the bundle's `saved_at` is strictly later; otherwise `already in the
   library` (an unparseable time counts as none). Two entries on one local study: the one with a record, then the later
