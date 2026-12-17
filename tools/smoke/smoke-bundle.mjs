@@ -2,8 +2,9 @@
 // docs/superpowers/plans/2026-10-15-annotation-bundle-export-import.md, Task 7) against the real, running app: a
 // library exported from one profile, imported into a second, edited there, exported again and imported back into the
 // first; then (2026-12-12, hand work through re-runs and imports, plan Task 11) the merge itself, and (2026-12-16, the
-// faster import, plan docs/superpowers/plans/2026-12-15-import-speed.md, Task 5) the import's speed on screen. Six
-// phases, each on its own launch, on five scratch profiles under %TEMP%:
+// faster import, plan docs/superpowers/plans/2026-12-15-import-speed.md, Task 5) the import's speed on screen, and
+// (2026-12-17, bundle transfer safety, plan docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md, Task 5) a
+// bundle cut short. Seven phases, each on its own launch, on six scratch profiles under %TEMP%:
 //
 //   a  profile A, fresh. Two synthetic films on disk under %TEMP%\spine-contour-bundle-films\ (ruling S35): SP-9400, a
 //      segmented fixture (the level editor suite's geometry measured by the real /measure, a sidecar whose image_png
@@ -41,6 +42,14 @@
 //      header menu opened by keyboard is drawn again at its column when a box changes under it (Review Focus 5); f7
 //      the import rebuilds the list exactly 3 times, its count painted in place; f8 leaving the screen mid-import and
 //      coming back (Review Focus 2).
+//   g  profile G, fresh (2026-12-17). Six segmented fixtures, SP-9440-SP-9445, films under
+//      %TEMP%\spine-contour-bundle-films-g. g1 exported together into %TEMP%\spine-contour-bundle-out-g: the toast, one
+//      folder there and none named `<name> (incomplete)`, its manifest listing the six; g2 a second export with a
+//      beforeunload dispatched during it (refused, `Wait for the export to finish.`), completing in a folder of its own,
+//      a second dispatch not refused; g3 g1's bundle copied to `cut` and the study folders of its 2nd and 5th manifest
+//      rows deleted, the six removed from the library, then importBundleFrom: the prompt `4 to add · 2 missing.` with
+//      its two sentences, the Find list rebuilt exactly twice, the bar's counts starting with `Reading the bundle…` and
+//      reaching `Reading 6 of 6…`; g4 the import adding the four and skipping the two as `missing from the bundle folder`.
 //
 // The run sequence, as tools/smoke/README.md ("Running the bundle suite") gives it, from Git Bash with
 // SPINE_CONTOUR_PYTHON (and on this workstation TESSERACT_CMD) set and ELECTRON_RUN_AS_NODE unset:
@@ -63,17 +72,22 @@
 //   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-f node tools/smoke/launch.mjs
 //   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-f SMOKE_PHASE=f node tools/smoke/smoke-bundle.mjs > tools/smoke/out/smoke-bundle-f.txt 2>&1
 //   node tools/smoke/cdp.mjs --quit
+//   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-g node tools/smoke/launch.mjs
+//   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-g SMOKE_PHASE=g node tools/smoke/smoke-bundle.mjs > tools/smoke/out/smoke-bundle-g.txt 2>&1
+//   node tools/smoke/cdp.mjs --quit
 //
 // The native folder pickers are bypassed (plan PB7): the suite calls the screen's own exportBundleTo, importBundleFrom
 // and confirmImport. No model runs and no real film is read: /measure and /decode need no graphs. Every check is a DOM,
 // store or file read; no screenshot is taken. Every selector is a data-find-key, a data-study-id, an aria-label or a
 // class. The profile is SMOKE_USER_DATA, else SPINE_CONTOUR_USER_DATA, else the phase's own folder above. Ids
-// SP-9400-SP-9407 and SP-9410-SP-9433 are this suite's (SP-9402-SP-9406 phase d's, SP-9407 phase e's, SP-9410-SP-9433
-// phase f's); B's imported studies take whatever nextId gives and are found by file name. Phases d, e and f import no
-// new film, so they give out no id. Cleanup (ruling S34), in `finally` so a failing phase still runs its own: a leaves
-// everything for b and c; b removes its profile's studies, sidecars and records but keeps its bundle for c; c removes
-// profile A's studies, sidecars and records, the films folder, both bundle folders and both path files; d, e and f
-// remove their own studies, sidecars, records, films and bundles. Exit code 1 on any failed check.
+// SP-9400-SP-9407, SP-9410-SP-9433 and SP-9440-SP-9445 are this suite's (SP-9402-SP-9406 phase d's, SP-9407 phase e's,
+// SP-9410-SP-9433 phase f's, SP-9440-SP-9445 phase g's); B's imported studies take whatever nextId gives and are found
+// by file name. Phases d, e and f import no new film, so they give out no id. Phase g does: its import adds four films,
+// whose ids come from nextId (SP-1000-SP-1003 on its fresh profile, once the six are removed), and its cleanup finds
+// them by file name. Cleanup (ruling S34), in `finally` so a failing phase still runs its own: a leaves everything for b
+// and c; b removes its profile's studies, sidecars and records but keeps its bundle for c; c removes profile A's
+// studies, sidecars and records, the films folder, both bundle folders and both path files; d, e, f and g remove their
+// own studies, sidecars, records, films and bundles. Exit code 1 on any failed check.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -90,7 +104,8 @@ const PROFILE_B = path.join(TMP, 'spine-contour-bundle-b');
 const PROFILE_D = path.join(TMP, 'spine-contour-bundle-d');
 const PROFILE_E = path.join(TMP, 'spine-contour-bundle-e');
 const PROFILE_F = path.join(TMP, 'spine-contour-bundle-f');
-const PHASE_PROFILE = { b: PROFILE_B, d: PROFILE_D, e: PROFILE_E, f: PROFILE_F };
+const PROFILE_G = path.join(TMP, 'spine-contour-bundle-g');
+const PHASE_PROFILE = { b: PROFILE_B, d: PROFILE_D, e: PROFILE_E, f: PROFILE_F, g: PROFILE_G };
 const USER_DATA = process.env.SMOKE_USER_DATA || process.env.SPINE_CONTOUR_USER_DATA || PHASE_PROFILE[PHASE] || PROFILE_A;
 const LABELS = path.join(USER_DATA, 'labels');
 const PREDICTIONS = path.join(USER_DATA, 'predictions');
@@ -103,6 +118,9 @@ const OUT_D = path.join(TMP, 'spine-contour-bundle-out-d');
 // Phase f's (2026-12-16, plan P5).
 const FILM_DIR_F = path.join(TMP, 'spine-contour-bundle-films-f');
 const OUT_F = path.join(TMP, 'spine-contour-bundle-out-f');
+// Phase g's (2026-12-17, bundle transfer safety, ruling PR4).
+const FILM_DIR_G = path.join(TMP, 'spine-contour-bundle-films-g');
+const OUT_G = path.join(TMP, 'spine-contour-bundle-out-g');
 const PATH_A = path.join(OUT, 'bundle-path.txt');
 const PATH_B = path.join(OUT, 'bundle-path-b.txt');
 
@@ -299,14 +317,21 @@ async function confirm() {
 
 // (2026-12-12, ruling P8) The prompt's counts: `Import from <dir>: `, then each clause above 0 in this order, joined with
 // ` · `: `<m> to merge` (with ` (<c> conflict|conflicts)` when there are any), `<f> flags only`, `<a> to add`, `<s> to
-// skip`; then `.`, and the keep-the-folder sentence only when films are added.
-const promptText = (dir, { merge = 0, conflicts = 0, flags = 0, add = 0, skip = 0 } = {}) => {
+// skip`; then `.`, and the keep-the-folder sentence only when films are added. (2026-12-17, bundle transfer safety)
+// `<n> missing` after `<s> to skip` (the films whose study folder is not in the bundle, counted apart from the skips),
+// and after the keep-the-folder sentence the one that explains them, for one film or several; with `missing` 0 the
+// line is as before.
+const missingSentence = (n) => (n === 1
+  ? '1 film listed in this bundle is not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include it.'
+  : `${n} films listed in this bundle are not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include them.`);
+const promptText = (dir, { merge = 0, conflicts = 0, flags = 0, add = 0, skip = 0, missing = 0 } = {}) => {
   const clauses = [];
   if (merge > 0) clauses.push(`${merge} to merge${conflicts > 0 ? ` (${conflicts} ${conflicts === 1 ? 'conflict' : 'conflicts'})` : ''}`);
   if (flags > 0) clauses.push(`${flags} flags only`);
   if (add > 0) clauses.push(`${add} to add`);
   if (skip > 0) clauses.push(`${skip} to skip`);
-  return `Import from ${path.basename(dir)}: ${clauses.join(' \u00B7 ')}.${add > 0 ? ` ${KEEP_FOLDER}` : ''}`;
+  if (missing > 0) clauses.push(`${missing} missing`);
+  return `Import from ${path.basename(dir)}: ${clauses.join(' \u00B7 ')}.${add > 0 ? ` ${KEEP_FOLDER}` : ''}${missing > 0 ? ` ${missingSentence(missing)}` : ''}`;
 };
 
 // Flags through the app's own setStudyFlags (the store, then each film's label record); the changes are {id, flags}.
@@ -2008,6 +2033,139 @@ async function phaseF() {
 }
 
 // ---------------------------------------------------------------------------
+// Phase g: profile G, fresh (2026-12-17, bundle transfer safety; plan
+// docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md, Task 5; ruling PR4). Six segmented fixtures exported
+// together under a working name and renamed when complete (g1); exported again with a close attempted during it (g2);
+// g1's bundle copied and cut, two of its study folders deleted as a zip made before the export finished would leave it,
+// and its prompt with the read's count (g3); its import, the two missing films skipped by name (g4).
+
+const G_IDS = Array.from({ length: 6 }, (_, i) => `SP-${9440 + i}`);
+const G_FILES = Object.fromEntries(G_IDS.map((id) => [id, `transfer-safety-${id.slice(3)}.png`]));
+const G_NAMES = Object.values(G_FILES);
+const filmPathG = (id) => path.join(FILM_DIR_G, G_FILES[id]);
+// Each film its own grey (#606060, #646464, ... #747474) and caption, so each hashes apart.
+const shadeG = (i) => `#${(0x60 + 4 * i).toString(16).repeat(3)}`;
+const INCOMPLETE = ' (incomplete)';
+const READING_START = 'Reading the bundle…';
+const READING_COUNT = /^Reading \d+ of 6…$/;
+const MISSING_REASON = 'missing from the bundle folder';
+
+// A bundle's manifest file names, in manifest order; [] when it cannot be read.
+function manifestNames(bundle) {
+  try { return readBundleFolder(bundle).rows.map((r) => r.file_name); } catch (_error) { return []; }
+}
+const sameSet = (a, b) => a.length === b.length && js([...a].sort()) === js([...b].sort());
+
+async function phaseG() {
+  fs.rmSync(FILM_DIR_G, { recursive: true, force: true });
+  fs.rmSync(OUT_G, { recursive: true, force: true });
+  fs.mkdirSync(FILM_DIR_G, { recursive: true });
+  fs.mkdirSync(OUT_G, { recursive: true });
+  const before = await realIds();
+  check(`g. precondition: profile G (${USER_DATA}) is fresh, no real study in the library`, Array.isArray(before) && before.length === 0, before);
+  await setStore(`{ ack: true, screen: 'studies', studiesTab: 'find', query: '', paramSelected: [], openId: null, editing: false, levelEditor: null }`);
+  await installHelpers();
+
+  // g1. Six segmented fixtures, exported together.
+  const built = [];
+  for (const [i, id] of G_IDS.entries()) {
+    const film = await writeFilm(filmPathG(id), shadeG(i), `G${i}`);
+    if (await injectSegmented({ id, film, predictionId: `smoke-g-${id.slice(3)}`, fileName: G_FILES[id], filePath: filmPathG(id) })) built.push(id);
+  }
+  const ids1 = await realIds();
+  check('g1. precondition: six segmented fixtures (SP-9440-SP-9445), each measured by the real /measure, and nothing else in the library',
+    built.length === 6 && sameSet(ids1, G_IDS), { built, ids: ids1 });
+  const first = await exportAll(OUT_G, 6);
+  const bundle1 = first.bundle;
+  check(`g1. Export all toasts "Exported 6 studies to ${OUT_G}${path.sep}spine-contour-export-<date>-<time>"`,
+    Boolean(first.toast) && first.seen.length === 1, first.seen);
+  const listed1 = fs.readdirSync(OUT_G);
+  const names1 = bundle1 ? manifestNames(bundle1) : [];
+  console.log(`INFO  g1. ${OUT_G} holds ${js(listed1)}`);
+  check(`g1. ${OUT_G} holds that one folder and no name ending "${INCOMPLETE}"; its manifest lists the 6 films`,
+    Boolean(bundle1) && js(listed1) === js([path.basename(bundle1)]) && !listed1.some((name) => name.endsWith(INCOMPLETE)) && sameSet(names1, G_NAMES),
+    { listed1, names1 });
+  if (!bundle1) return;
+
+  // g2. A second export, with a close attempted during it: one evaluate, as d3's import, so the event lands while the
+  // export is in flight (its listener is added before its first await). The base name carries the clock minute, so this
+  // folder takes `-2` only when it falls in g1's minute: it is only required to differ from g1's.
+  await findTab();
+  await clearToasts();
+  const close = await ev(`(async () => {
+    const m = await import('./renderer/screens/studies.js');
+    const store = await import('./renderer/store.js');
+    const p = m.exportBundleTo(${js(OUT_G)});
+    const e = new Event('beforeunload', { cancelable: true });
+    dispatchEvent(e);
+    const r = { prevented: e.defaultPrevented, toast: store.getState().toast };
+    await p;
+    const after = new Event('beforeunload', { cancelable: true });
+    dispatchEvent(after);
+    r.afterPrevented = after.defaultPrevented;
+    r.finalToast = store.getState().toast;
+    return r;
+  })()`);
+  check(`g2. a beforeunload during the export is refused (defaultPrevented) with the toast "${WAIT_EXPORT}"`,
+    close.prevented === true && close.toast === WAIT_EXPORT, close);
+  const bundle2 = typeof close.finalToast === 'string' && exportedToast(OUT_G, 6).test(close.finalToast) ? close.finalToast.slice(exportedLead(6).length) : null;
+  check(`g2. the export still completes ("Exported 6 studies to ${OUT_G}${path.sep}spine-contour-export-<date>-<time>") in a folder other than g1's, and a beforeunload after it is not refused (the listener is gone)`,
+    Boolean(bundle2) && bundle2 !== bundle1 && close.afterPrevented === false, { close, bundle1 });
+  const listed2 = fs.readdirSync(OUT_G);
+  const names2 = bundle2 ? manifestNames(bundle2) : [];
+  console.log(`INFO  g2. ${OUT_G} holds ${js(listed2)}`);
+  check(`g2. both folders hold a manifest.json listing the 6 films, and ${OUT_G} holds no name ending "${INCOMPLETE}"`,
+    Boolean(bundle2) && listed2.includes(path.basename(bundle1)) && listed2.includes(path.basename(bundle2)) && !listed2.some((name) => name.endsWith(INCOMPLETE))
+      && sameSet(manifestNames(bundle1), G_NAMES) && sameSet(names2, G_NAMES),
+    { listed2, names1: manifestNames(bundle1), names2 });
+
+  // g3. The cut bundle: g1's copied to OUT_G/cut, then the study folders of its 2nd and 5th manifest rows deleted.
+  const cut = path.join(OUT_G, 'cut');
+  fs.cpSync(bundle1, cut, { recursive: true });
+  const rows = readBundleFolder(cut).rows;
+  const gone = rows.length === 6 ? [rows[1], rows[4]] : [];
+  for (const r of gone) fs.rmSync(path.join(cut, r.dir), { recursive: true, force: true });
+  const kept = rows.filter((r) => !gone.includes(r));
+  const missingNames = gone.map((r) => r.file_name);
+  check("g3. precondition: g1's bundle copied to cut, the study folders of its 2nd and 5th manifest rows deleted, the other four there",
+    gone.length === 2 && gone.every((r) => !fs.existsSync(path.join(cut, r.dir))) && kept.length === 4 && kept.every((r) => fs.existsSync(path.join(cut, r.dir, 'study.json'))),
+    { rows: rows.map((r) => [r.dir, r.file_name]), missingNames });
+  if (gone.length !== 2) return;
+  const removed = await removeStudiesById(G_IDS);
+  const left = await realIds();
+  check('g3. precondition: the six studies removed from the library (removeStudiesById), no real study left', Array.isArray(left) && left.length === 0, { removed, left });
+
+  // As f3: the Find tab first (its fresh paramSelected is a rebuild of its own), then the observers, then the import.
+  // importFrom is not used here: its findTab() would add a rebuild while the observers run.
+  await findTab();
+  await watchTables();
+  await watchProgress();
+  await clearToasts();
+  await viaScreen(`m.importBundleFrom(${js(cut)})`);
+  const prompt3 = await text(PROMPT_TEXT);
+  const opening = await tablesAdded();
+  const counts = await progressSeen();
+  console.log(`INFO  g3. ${counts.length} count texts recorded: ${js(counts)}`);
+  const expected3 = promptText(cut, { add: 4, missing: 2 });
+  check(`g3. importBundleFrom: the prompt reads "${expected3}"`, prompt3 === expected3, { prompt: prompt3, toasts: await toasts() });
+  check('g3. importBundleFrom replaces .studies-table exactly 2 times (its start and its finally) and .studies-table-host is still in the document',
+    opening.added === 2 && opening.connected, opening);
+  check(`g3. the counts the bar showed while the bundle was read start with "${READING_START}" and include "Reading 6 of 6…", and each reads "${READING_START}" or "Reading N of 6…"`,
+    counts[0] === READING_START && counts.includes('Reading 6 of 6…') && counts.every((t) => t === READING_START || READING_COUNT.test(t)), counts);
+  if (prompt3 !== expected3) return;
+
+  // g4. The import: the four films added, the two missing ones skipped by name in manifest order.
+  const toast4 = `Imported 4 studies, merged 0, skipped 2 (${MISSING_REASON}: ${missingNames.join(', ')})`;
+  const done4 = await confirm();
+  check(`g4. Import toasts "${toast4}"`, js(done4) === js([toast4]), done4);
+  const library = await ev(`import('./renderer/store.js').then((m) => m.getState().studies.filter((s) => s.source === 'real').map((s) => ({ id: s.id, fileName: s.fileName, filePath: s.filePath })))`);
+  console.log(`INFO  g4. the library: ${js(library.map((s) => [s.id, s.fileName]))}`);
+  check('g4. the library holds the four films the cut bundle still had (by file name, each film inside the cut bundle) and neither missing film',
+    sameSet(library.map((s) => s.fileName), kept.map((r) => r.file_name)) && library.every((s) => isInside(s.filePath, cut)),
+    library);
+}
+
+// ---------------------------------------------------------------------------
 // Cleanup (ruling S34). Every phase resets the store keys it touched and drops its helper.
 
 const RESET = `{ editing: false, levelEditor: null, selection: null, screen: 'studies', studiesTab: 'find', openId: null, query: '', paramSelected: [] }`;
@@ -2104,6 +2262,21 @@ async function cleanup() {
     const records = fs.existsSync(LABELS) ? fs.readdirSync(LABELS).filter((name) => stems.some((stem) => name.startsWith(stem))) : [];
     for (const name of [...(removed?.labels ?? []), ...records]) fs.rmSync(path.join(LABELS, name), { force: true });
     for (const folder of [FILM_DIR_F, OUT_F]) fs.rmSync(folder, { recursive: true, force: true });
+  } else if (PHASE === 'g') {
+    // (2026-12-17) Phase g's six, if still there, and the four its import added: those take their ids from nextId
+    // (SP-1000-SP-1003 on a fresh profile), not from G_IDS, so they are found by phase g's film names, as phases b and c
+    // find B's imports (removeOurStudies). Their sidecars, records, the films and the bundles go with them.
+    const imported = await ev(`import('./renderer/store.js').then((m) => m.getState().studies
+      .filter((s) => s.source === 'real' && ${js(G_NAMES)}.includes(s.fileName)).map((s) => s.id))`);
+    const ids = [...new Set([...G_IDS, ...(imported ?? [])])];
+    const removed = await removeStudiesById(ids);
+    for (const id of ids) {
+      for (const file of [`${id}.json`, `${id}.json.import-backup`]) fs.rmSync(path.join(PREDICTIONS, file), { force: true });
+    }
+    const stems = G_NAMES.map((name) => path.parse(name).name);
+    const records = fs.existsSync(LABELS) ? fs.readdirSync(LABELS).filter((name) => stems.some((stem) => name.startsWith(stem))) : [];
+    for (const name of [...(removed?.labels ?? []), ...records]) fs.rmSync(path.join(LABELS, name), { force: true });
+    for (const folder of [FILM_DIR_G, OUT_G]) fs.rmSync(folder, { recursive: true, force: true });
   }
   await dropHelpers();
 }
@@ -2112,7 +2285,7 @@ async function cleanup() {
 
 let crashed = null;
 try {
-  if (!['a', 'b', 'c', 'd', 'e', 'f'].includes(PHASE)) throw new Error(`SMOKE_PHASE must be a, b, c, d, e or f, not ${PHASE}`);
+  if (!['a', 'b', 'c', 'd', 'e', 'f', 'g'].includes(PHASE)) throw new Error(`SMOKE_PHASE must be a, b, c, d, e, f or g, not ${PHASE}`);
   await until(`document.querySelector('#app')?.childElementCount > 0`, 30000);
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1100, deviceScaleFactor: 1, mobile: false });
   await cdp.send('Page.bringToFront');
@@ -2121,7 +2294,8 @@ try {
   else if (PHASE === 'c') await phaseC();
   else if (PHASE === 'd') await phaseD();
   else if (PHASE === 'e') await phaseE();
-  else await phaseF();
+  else if (PHASE === 'f') await phaseF();
+  else await phaseG();
 } catch (error) {
   crashed = error;
   check('the suite ran to the end without throwing', false, String(error?.stack ?? error));

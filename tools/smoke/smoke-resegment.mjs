@@ -14,7 +14,8 @@
 //      skipping it by name;
 //   7  B's annotation file damaged: the toolbar's Re-run refused with its toast, B's result untouched;
 //   8  a review_moved line seeded on B shown in the Measurements panel and cleared by Mark reviewed;
-//   9  the Re-segment button refused while a bundle import runs (disabled, and a forced click opens no prompt);
+//   9  no Re-segment button while a bundle import reads (2026-12-17, design call C7: the bar shows `Reading the
+//      bundle…` in its place, and no prompt opens), and the button back and enabled once the import ends;
 //  10  no console errors.
 //
 // The run sequence, from Git Bash with SPINE_CONTOUR_PYTHON (and on this workstation TESSERACT_CMD) set and
@@ -61,6 +62,9 @@ const WAIT_DELETE = 'Wait for the segmentation to finish before deleting this st
 const WAIT_EXPORT_TITLE = 'Wait for the export to finish';
 const WAIT_IMPORT_TITLE = 'Wait for the import to finish';
 const NOT_BUNDLE_TOAST = 'This folder is not a Spine Contour bundle.';
+// (2026-12-17, bundle transfer safety, design call C7) The bar's count while a bundle is read, before its total is known.
+const READING = 'Reading the bundle…';
+const IMPORT_COUNT = '[data-find-key="import-progress"] .studies-progress-text';
 const MOVED_LINE = 'Re-run moved L3 since the review — check it';
 const REVIEW_BUTTON = '.analysis-review';
 const RERUN_TOOL = 'button.viewer-tool[aria-label="Re-run segmentation"]';
@@ -411,17 +415,20 @@ async function run() {
     marked && typeof after8?.reviewedAt === 'string' && after8?.qc && !Object.hasOwn(after8.qc, 'review_moved') && gone,
     { reviewedAt: after8?.reviewedAt, qcKeys: after8?.qc ? Object.keys(after8.qc) : null, gone });
 
-  // 9. The Re-segment button while a bundle import reads: disabled, and a forced click opens no prompt.
+  // 9. The Re-segment button while a bundle import reads (2026-12-17, bundle transfer safety, design call C7): the bar
+  // draws the read's count in place of Segment and Re-segment, so the button is absent rather than disabled, and no
+  // prompt opens. The forced click stays, skipped when there is no button.
   await findTab([B]);
   await until(`document.querySelector(${js(RESEGMENT)})?.textContent === 'Re-segment 1 selected'`, 5000);
   await clearToasts();
   const importing = await ev(`(async () => {
     const store = await import('./renderer/store.js');
     const screen = await import('./renderer/screens/studies.js');
-    const idle = (() => { const b = document.querySelector(${js(RESEGMENT)}); return { disabled: b.disabled }; })();
+    const idle = (() => { const b = document.querySelector(${js(RESEGMENT)}); return { disabled: b ? b.disabled : null }; })();
     const running = screen.importBundleFrom(${js(NOT_A_BUNDLE)});
     const b = document.querySelector(${js(RESEGMENT)});
-    const during = { busy: store.getState().flagsBusy, disabled: b ? b.disabled : null };
+    const during = { busy: store.getState().flagsBusy, button: Boolean(b), disabled: b ? b.disabled : null,
+      count: document.querySelector(${js(IMPORT_COUNT)})?.textContent ?? null };
     if (b) { b.disabled = false; b.click(); }
     during.prompt = Boolean(document.querySelector(${js(RESEGMENT_PROMPT)}));
     await running;
@@ -429,9 +436,10 @@ async function run() {
     return { idle, during, after: { busy: store.getState().flagsBusy, disabled: a ? a.disabled : null, prompt: Boolean(document.querySelector(${js(RESEGMENT_PROMPT)})) } };
   })()`);
   const readToast = await toastSeen(NOT_BUNDLE_TOAST, 5000);
-  check('9. while an import reads, the Re-segment button is disabled and a forced click opens no prompt',
-    importing.idle.disabled === false && importing.during.busy === 'import' && importing.during.disabled === true && importing.during.prompt === false, importing);
-  check(`9. once the import ends ("${NOT_BUNDLE_TOAST}") the button is enabled again, no prompt`,
+  check(`9. while an import reads there is no Re-segment button: the bar shows "${READING}" in its place (C7), flagsBusy reads import and no Re-segment prompt opens`,
+    importing.idle.disabled === false && importing.during.button === false && importing.during.count === READING && importing.during.busy === 'import'
+      && importing.during.prompt === false, importing);
+  check(`9. once the import ends ("${NOT_BUNDLE_TOAST}") the button is back and enabled, no prompt`,
     readToast && importing.after.busy === null && importing.after.disabled === false && importing.after.prompt === false, { importing, toasts: await toasts() });
 }
 
