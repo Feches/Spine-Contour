@@ -1274,6 +1274,6 @@ test('a listed study folder that is there but empty is still unreadable, not mis
   const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('c') });
   await mkdir(path.join(dir, 'b'));
   const { entries } = await readBundle(dir);
-  assert.deepEqual(entries[1].problems.slice(0, 1), ['study.json unreadable']);
+  assert.deepEqual(entries[1].problems, ['study.json unreadable', 'label record unreadable']);
   assert.ok(!entries[1].problems.includes('folder missing'));
 });

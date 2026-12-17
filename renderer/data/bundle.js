@@ -238,7 +238,8 @@ const flagsOf = (study, record) => {
 // parses but recordProblem names something wrong with it.
 const localRecordDamaged = read => read?.status === 'damaged' || (read?.status === 'ok' && recordProblem(read.record) !== null);
 
-// What each entry is, before ids and names are given out: skipped (malformed, being edited, a damaged local file, or a
+// What each entry is, before ids and names are given out: skipped (missing from the bundle folder, when a null study's
+// problems include FOLDER_MISSING; malformed, being edited, a damaged local file, or a
 // losing duplicate, already in the library), an add, or a match with one local study that planMatched settles.
 function decide(entries, locals, { localHashes, localRecords, unsaved }) {
   const found = entries.map(entry => {
@@ -685,7 +686,9 @@ const count = list => (Array.isArray(list) ? list.length : 0);
 /**
  * (Ruling P8) The line the import prompt shows: `Import from <folder>: ` and its clauses, each only when its count is
  * above 0, joined with ` · `: `<m> to merge` (with ` (<c> conflict|conflicts)` when c > 0), `<f> flags only`,
- * `<a> to add`, `<s> to skip`; then `.`, and, when there are films to add, that the films stay in the folder (S16).
+ * `<a> to add`, `<s> to skip`, `<n> missing` (the skips whose reason is `missing from the bundle folder`, counted apart
+ * from `<s>`); then `.`, and, when there are films to add, that the films stay in the folder (S16). The sentence that
+ * explains the missing films (one film or several) follows the films-stay sentence.
  */
 export function importPromptText(plan, dir) {
   const merging = count(plan.merge);
@@ -711,7 +714,8 @@ export function importPromptText(plan, dir) {
 }
 
 // 'already in the library: a, b; being edited: c': the skipped names grouped by reason, the known reasons in their
-// order and any other after them, so a count and its names always agree.
+// order and any other after them. Every reason names every film except `missing from the bundle folder`, which names
+// five and then ', …'.
 function skipSummary(skipped) {
   const byReason = new Map();
   for (const { fileName, reason } of skipped) {
@@ -736,7 +740,7 @@ function namedClause(list, label, listed = LISTED) {
   return ` · ${list.length} ${label}: ${names.join(', ')}${list.length > listed ? ', …' : ''}`;
 }
 // (The final review's ruling, reversing the five-name cap here) Every film whose bundle levels were refused is named, as
-// skipSummary names every skip: each is a film the person has to check.
+// skipSummary names the films of every other skip reason: each is a film the person has to check.
 const refusedClause = list => namedClause(list, 'without the bundle\'s levels', Infinity);
 
 // What the conflict clause says each choice kept (P21).
@@ -744,7 +748,8 @@ const KEPT = { newer: 'the newer level', library: 'this library\'s', bundle: 'th
 
 /**
  * The toast an import ends with (spec §5.8, plan 2026-12-12 Task 9): `Imported 10 studies, merged 2, skipped 3
- * (already in the library: a, b; being edited: c)`, `flagged F` after the merged count when above 0, then, each only
+ * (already in the library: a, b; being edited: c)` (every reason names every film, except `missing from the bundle
+ * folder`, which names five and then `, …`), `flagged F` after the merged count when above 0, then, each only
  * when present: the films back in To Review, the conflicts the choice settled, the films not merged (`{ fileName,
  * reason }` each, five named) and those without the bundle's levels (each named), the studies that came without a film,
  * the touched films whose annotation file could not take their flags (ruling 14; final review FW-12) and where an import
