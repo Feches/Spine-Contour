@@ -2222,4 +2222,6 @@ test('exportMessage adds the rename clause only when the folder could not be ren
     'Exported 3 studies to P (incomplete) · the folder could not be renamed, but it is complete: rename it to P before you copy it');
   assert.equal(exportMessage({ path: 'P', written: 3, renamed: true, finalName: 'P' }), 'Exported 3 studies to P');
   assert.equal(exportMessage({ path: 'P', written: 3 }), 'Exported 3 studies to P', 'absent reads as renamed');
+  assert.equal(exportMessage({ path: 'P (incomplete)', written: 3, filmsMissing: ['a.png'], notRead: ['b.png sidecar'], renamed: false, finalName: 'P' }),
+    'Exported 3 studies to P (incomplete) · 1 film was not found and was left out (a.png) · 1 file could not be read (b.png sidecar) · the folder could not be renamed, but it is complete: rename it to P before you copy it');
 });

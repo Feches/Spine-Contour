@@ -122,6 +122,8 @@ const plural = (count, one, many) => (count === 1 ? one : many);
  * found (left out of the bundle) and the files that could not be read. `filmsMissing` and `notRead` list names;
  * `notRead` holds sidecars, label records and calibration references (`<file name> sidecar`, the record's own name,
  * `<file name> calibration`), so its clause says files (ruling S40).
+ * When `renamed` is false (the export is complete but its working folder could not be renamed), a last clause tells
+ * the person to rename the folder to `finalName` before copying it; an absent `renamed` reads as true.
  */
 export function exportMessage({ path, written, filmsMissing = [], notRead = [], renamed = true, finalName }) {
   const parts = [`Exported ${written} ${plural(written, 'study', 'studies')} to ${path}`];

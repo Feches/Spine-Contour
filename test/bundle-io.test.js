@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, stat } from 'node:fs/promises';
-import { createWriteStream as realCreateWriteStream } from 'node:fs';
+import { createWriteStream as realCreateWriteStream, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Writable } from 'node:stream';
@@ -1203,4 +1203,42 @@ test('each candidate gets a fresh retry budget', async () => {
   assert.equal(result.renamed, true);
   assert.equal(result.path, path.join(fx.parent, 'bundle-2'));
   assert.equal(spy.times.length, 9);
+});
+
+test('a final name taken during the wait is passed over before the retry (PR5)', async () => {
+  const fx = await fixture();
+  const taken = path.join(fx.parent, 'bundle');
+  const spy = renameWith((real, call, from, to) => {
+    if (call === 1) { setTimeout(() => writeFileSync(taken, "someone else's"), 50); return Promise.reject(EPERM()); }
+    return real(from, to);
+  });
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  assert.equal(result.path, path.join(fx.parent, 'bundle-2'));
+  assert.equal(result.renamed, true);
+  assert.equal(spy.times.length, 2);
+  assert.equal(await readFile(taken, 'utf8'), "someone else's");
+});
+
+test('EACCES and EBUSY are retried like EPERM', async () => {
+  for (const code of ['EACCES', 'EBUSY']) {
+    const fx = await fixture();
+    const spy = renameWith((real, call, from, to) => (call === 1 ? Promise.reject(fault(code, 'held')) : real(from, to)));
+    const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+    assert.equal(result.renamed, true, code);
+    assert.equal(result.path, path.join(fx.parent, 'bundle'), code);
+    assert.equal(spy.times.length, 2, code);
+    assert.ok(spy.times[1] - spy.times[0] >= 180, code);
+  }
+});
+
+test('any other rename error keeps the working name at once, with no retry', async () => {
+  const fx = await fixture();
+  const spy = renameWith(() => Promise.reject(fault('ENOENT', 'no such file or directory')));
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  const resolvedAt = performance.now();
+  assert.equal(result.renamed, false);
+  assert.equal(result.path, path.join(fx.parent, 'bundle (incomplete)'));
+  assert.equal(result.finalName, 'bundle');
+  assert.equal(spy.times.length, 1);
+  assert.ok(resolvedAt - spy.times[0] < 150, 'no wait');
 });
