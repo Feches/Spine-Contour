@@ -67,8 +67,9 @@ the read for no gain.
   ENOTEMPTY or EPERM with the target present), the next free candidate is tried. A rename refused because something
   holds the folder open (EPERM, EACCES or EBUSY with no target present) is retried up to 5 times, 200 ms apart.
 - If the rename still fails, the export is complete, but it keeps its working name. It resolves
-  `{ path: <working folder>, renamed: false, … }`, and the toast says:
-  `Exported N studies to <path>. The folder could not be renamed, but it is complete: rename it to <final name> before you copy it.`
+  `{ path: <working folder>, renamed: false, finalName, … }`. The toast adds a clause, joined with ` · ` like its others:
+  `Exported N studies to <path> · the folder could not be renamed, but it is complete: rename it to <final name> before you copy it`.
+- On success it resolves `renamed: true`, and `finalName` is the final folder's name.
 - On any failure before the rename, the working folder is left as it is today: partial, with no manifest. Its name now
   says so.
 - The resolved `path` is the final folder, so the toast `Exported N studies to <path>` names the folder the person
@@ -89,8 +90,9 @@ first await and removed in the `finally`, mirroring the import's `holdClose`. It
   stays `malformed`.
 - **Prompt** (`importPromptText`): the missing entries get their own clause, `<n> missing`, after `to skip`. They are
   not counted in `to skip`. When `n > 0`, this sentence is added after the films-stay sentence:
-  `<n> films listed in this bundle are not in its folder, usually because it was zipped or copied before the export finished. Export it again to include them.`
-  `<n> film` is singular for one.
+  `<n> films listed in this bundle are not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include them.`
+  For one film it reads:
+  `1 film listed in this bundle is not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include it.`
 - **Toast** (`skipSummary`): the `missing from the bundle folder` group names 5 films, then `, …`. Every other reason
   still names all. The skipped count includes them.
 - `nothingToImportMessage` uses the same `skipSummary`, so a bundle with every folder missing says
