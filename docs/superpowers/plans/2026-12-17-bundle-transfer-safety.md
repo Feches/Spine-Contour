@@ -130,12 +130,16 @@ test('a leftover "<name> (incomplete)" is passed over: the export takes <name>-2
 });
 test('a rename refused while something holds the folder is retried, and an export it lets through is renamed', async () => {
   // bundleIoWith({ fsp: { rename: real => { let n = 0; return (a, b) => (++n <= 2 ? Promise.reject(fault('EPERM', 'operation not permitted')) : real(a, b)); } } })
-  // → renamed true, path parent/'bundle', the rename called 3 times.
+  // → renamed true, path parent/'bundle', the rename called 3 times; the wrapper records performance.now() per call
+  // and each of the 2 gaps is >= 180 ms (RENAME_WAIT_MS 200, with slack for timer rounding).
 });
 test('a rename that never succeeds leaves a complete export under its working name and says so', async () => {
   // rename always rejects EPERM (the target is absent) → resolves (does not reject) with
   // path === path.join(fx.parent, 'bundle (incomplete)'), renamed === false, finalName === 'bundle',
   // the manifest inside the working folder; the rename called 6 times (1 + 5 retries).
+  // The wrapper records performance.now() per call, and the test records it again once exportBundle resolves: each of
+  // the 5 gaps is >= 180 ms, and the export resolved < 150 ms after the 6th call (no wait after the last refusal). No
+  // upper bound on the whole export: it includes the writes.
 });
 test('a final name that appears during the export is passed over at the rename', async () => {
   // rename wrapper: on its first call, mkdir its target with a file in it, then call the real rename (which fails
@@ -147,6 +151,22 @@ test('a file that takes the final name during the export is passed over and kept
   //   return made; } } })
   // → path parent/'bundle-2', renamed true, and readFile(parent/'bundle', 'utf8') === "someone else's".
   // A directory test in place of "taken by anything" fails this: on Windows the rename deletes the file.
+});
+test('a candidate whose working name another export left is passed over at the rename too', async () => {
+  // mkdir parent/'bundle-2 (incomplete)' holding keep.txt first. The rename wrapper, on its first call, plants a
+  // non-empty folder at its target ('bundle') and rejects fault('EEXIST', 'file already exists'); later calls run the
+  // real rename → path parent/'bundle-3', renamed true, finalName 'bundle-3'; readdir(parent/'bundle-2 (incomplete)')
+  // deep-equals ['keep.txt']; the planted folder untouched.
+});
+test('past 1000 candidates the export keeps its working name', async () => {
+  // rename always rejects fault('EEXIST', 'file already exists') → resolves (does not reject) with renamed false,
+  // path parent/'bundle (incomplete)', finalName 'bundle', the manifest inside the working folder.
+});
+test('each candidate gets a fresh retry budget', async () => {
+  // rename calls 1-3 reject fault('EPERM', 'operation not permitted') with nothing planted; call 4 plants a non-empty
+  // folder at its target ('bundle'), then rejects fault('EPERM'); calls 5-8 reject fault('EPERM'); call 9 runs the real
+  // rename → renamed true, path parent/'bundle-2', 9 rename calls. A budget shared across candidates gives up by
+  // call 7 and resolves renamed false.
 });
 ```
 
@@ -177,8 +197,9 @@ Expected: the new tests FAIL. The leftover-name assertions fail, because the fol
 
 - [ ] **Step 4: Implement in `bundle-io.js`**
 
-- A name is **taken** when `stat` succeeds on it: a file or a folder, never a directory test (PR5). Add
-  `pathExists = target => stat(target).then(() => true, () => false)`.
+- A name is **taken** when `stat` succeeds on it: a file or a folder, never a directory test (PR5). Use the existing
+  `pathExists` (bundle-io.js:49) for every taken test in `createWorkingFolder` and `finishBundleFolder`. Do not
+  declare it again.
 - `createWorkingFolder(parent, name) → Promise<{ working: string, attempt: number }>` replaces
   `createBundleFolder`, its only caller being `exportBundle`.
   - Candidate `attempt` is `name` for attempt 1, else `${name}-${attempt}`, for 1..1000.
@@ -192,8 +213,10 @@ Expected: the new tests FAIL. The leftover-name assertions fail, because the fol
      taken and is not `working` itself. Then `rename(working, <candidate>)`.
   2. EEXIST, ENOTEMPTY, or EPERM/EACCES/EBUSY with the target now taken: move to the next candidate, with a fresh
      retry budget.
-  3. EPERM, EACCES or EBUSY with the target not taken: wait `RENAME_WAIT_MS` and retry the same candidate. The
-     budget is `RENAME_RETRIES` per candidate, so at most 6 calls on one candidate, and no wait follows the last one.
+  3. EPERM, EACCES or EBUSY with the target not taken: wait `RENAME_WAIT_MS`, then go back to rule 1 for the same
+     candidate. The taken-check runs right before every `rename` call, retries included, so a name taken during the
+     wait is moved past as in rule 2. The budget is `RENAME_RETRIES` per candidate, so at most 6 calls on one
+     candidate, and no wait follows the last one.
   4. When the retries run out, or on any other error, resolve `{ path: working, renamed: false, finalName: <this candidate> }`.
   5. When every candidate up to 1000 is passed over, resolve
      `{ path: working, renamed: false, finalName: <the candidate for the starting attempt> }`.
@@ -462,6 +485,8 @@ Expected: FAIL.
     Remove it in the finally.
 - `docs/bundles.md`: closing the window during an export is refused with `Wait for the export to finish.`. While a
   bundle is read, the bar shows `Reading the bundle…`, then `Reading N of M…`, in place of Segment and Re-segment.
+  Replace the clause "and the bar's other actions wait for it (S25, S30): Segment and Re-segment among them"
+  (docs/bundles.md:140-141) with that, so the paragraph does not say both.
 
 - [ ] **Step 4: Run the tests and confirm they pass**
 
@@ -482,7 +507,8 @@ git commit -m "feat: the bar counts a bundle as it is read, and an export holds 
 **Files:**
 - Modify: `tools/smoke/smoke-bundle.mjs` (phase `g`, its cleanup, its constants, the header comment)
 - Modify: `tools/smoke/smoke-resegment.mjs` (check 9 and its header line, for C7)
-- Modify: `tools/smoke/README.md` ("Running the bundle suite": phase g, its run lines, and that phase g gives out ids)
+- Modify: `tools/smoke/README.md` ("Running the bundle suite": phase g, its run lines, and that phase g gives out ids;
+  the Re-segment suite's paragraph on check 9, for C7)
 
 **Interfaces:**
 - Consumes: Tasks 1–4.
@@ -537,6 +563,10 @@ Segment and Re-segment, so the button is absent rather than disabled. Keep the s
 - Once the import ends: the button is back and enabled, with no prompt, as today.
 - Reword check 9's two names and the header line ("9 the Re-segment button refused while a bundle import runs") to
   match. The suite stays at 35/35.
+- In `tools/smoke/README.md`'s Re-segment paragraph (line ~1080), replace "the Re-segment button disabled and a
+  forced click opening no prompt" with "no Re-segment button: the bar shows `Reading the bundle…` in its place (C7),
+  no Re-segment prompt opens, and `flagsBusy` reads `import`". Keep "enabled again once the import ends" and the
+  35/35 baseline line.
 
 - [ ] **Step 2: Run phase g on a fresh scratch profile**
 
@@ -617,3 +647,14 @@ The 1.10.1 release notes and CHANGELOG describe both. Push, PR and release only 
     present. A file held open inside the source gives EPERM with the target absent. Renaming a folder onto a file
     succeeds and deletes the file. An export's own files are all closed when `exportBundle` resolves: 40 of 40
     renames right after an export succeeded first time.
+
+- 2026-12-17, plan check round 2 (workflow `wf_79061533-6bb`). Two reviewers: one confirmed that each of round 1's
+  36 findings is handled, and one read the plan cold as a builder. A skeptic challenged each finding.
+  - They found 7 findings, all minor, and refuted none. All are applied:
+    - `pathExists` already exists in bundle-io.js, so the plan reuses it.
+    - The taken-check runs before every rename, retries included.
+    - The retry tests pin the 200 ms waits and the absence of a wait after the last refusal.
+    - Three new tests: a foreign `<c> (incomplete)` at the rename, the result past 1000, and the per-candidate
+      budget.
+    - The README's Re-segment paragraph and docs/bundles.md's "Segment and Re-segment among them" are reworded for
+      C7.
