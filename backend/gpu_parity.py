@@ -57,23 +57,12 @@ def decoded(kind, cpu, gpu, feeds):
     if any(a.shape != b.shape for a, b in zip(cpu, gpu)):
         return False
     if kind == 'hrnet':
-        return bool(np.max(np.abs(cpu[0] - gpu[0]), initial=0) <= .05)
+        return bool(np.max(np.abs(cpu[0] - gpu[0]), initial=0) <= .05 and
+                    all(np.max(np.abs(a - b), initial=0) <= .01 for a, b in zip(cpu[1:], gpu[1:])))
     if kind == 's1':
         return bool(np.max(np.abs(cpu[1][..., :2] - gpu[1][..., :2]), initial=0) <= .05)
     if kind in ('cervical_hrnet', 'cervical_anatomical_hrnet'):
         return bool(np.array_equal(cpu[0].reshape(23, -1).argmax(1), gpu[0].reshape(23, -1).argmax(1)))
-    if kind == 'vertebra':
-        # Match production argmax labels before extracting extremal corners.
-        a, b = cpu[0][0].argmax(0).astype(np.uint8), gpu[0][0].argmax(0).astype(np.uint8)
-        try:
-            from . import landmarks
-        except ImportError:
-            import landmarks
-        values = dict(zip(models.LUMBAR_LEVELS, range(1, 6)))
-        return (float(np.mean(a == b)) >= .9999 and
-                all(tree_close(landmarks.corners_from_label_map(a, values, side),
-                               landmarks.corners_from_label_map(b, values, side), 0)
-                    for side in (np.array([-1., 0.]), np.array([1., 0.]))))
     if kind == 'femoral':
         masks = [np.asarray(1 / (1 + np.exp(-np.clip(v[0][0, 0], -80, 80))) >= models.FEMORAL_THRESHOLD, np.uint8)
                  for v in (cpu, gpu)]
@@ -195,7 +184,7 @@ def verify_gpu(gpu):
             for kind in models.MODEL_NAMES:
                 runtime.checkpoint()
                 runtime.report('gpu_verification', f'Checking GPU against CPU: {models.MODEL_NAMES[kind]}')
-                for low in ([False, True] if kind in ('vertebra', 's1') else [False]):
+                for low in ([False, True] if kind == 's1' else [False]):
                     cases = []
                     policy = (1 if low else threads, low, gpu.adapter)
                     cpu = new_session(kind, (policy[0], low, None))

@@ -32,16 +32,30 @@ the discarded strips are at least 95% near-black; small margins and sparse/empty
 content retain the full image. Crop transforms restore masks and landmarks to the
 original image, and calibration continues to use its original bytes.
 HRNet always regresses all landmark slots, so its levels
-now require U-Net body-mask evidence and a finite, convex, nondegenerate quadrilateral
-inside the film. This adds a U-Net inference pass when HRNet is selected and can
-withhold a real level that U-Net missed. It is a conservative presence check, not a
-calibrated confidence estimate.
+now require a mean corner heatmap peak of at least 0.25 (`HRNET_VISIBLE_PEAK`) and a
+finite, convex, nondegenerate quadrilateral inside the film. The peak is a conservative
+presence check, not a calibrated confidence estimate; it can withhold a real level.
 
-U-Net derives A/P identity from S1. When S1 is absent, its endplates use stable
-image-coordinate ordering with `anterior_confirmed: false`. Their edit handles use
-neutral upper/lower endpoint labels. Midpoint distances remain valid; anterior and
-posterior disc heights are withheld. That flag survives correction and persistence.
-HRNet provides anatomically named corners, subject to the presence check above.
+The check replaces the body mask of a vertebral U-Net, removed with it. The two were
+compared on annotated lumbar and full-spine films, whole and framed on S1, and on
+lumbar films cut between two levels. A shown level counts as correct when its corners lie
+within half an endplate length of the annotation on average, and as wrong when they do
+not or the level is not on the film:
+
+| Shown levels | U-Net mask | Peak ≥ 0.25 |
+| --- | --- | --- |
+| Uncut films, correct | 1,778 | 1,795 |
+| Uncut films, wrong | 259 | 251 |
+| Cut films, correct | 702 | 719 |
+| Cut films, wrong | 623 | 516 |
+
+Some of these films may have been used to train the models, and the cut-off was chosen on
+them, so the counts compare the two checks and do not estimate accuracy on new films.
+
+HRNet provides anatomically named corners. A saved result from the vertebral U-Net without
+S1 carries `anterior_confirmed: false`: its edit handles use neutral upper/lower endpoint
+labels, midpoint distances remain valid, and anterior and posterior disc heights are
+withheld. That flag survives correction and persistence.
 
 Tests: `python -m pytest backend/tests -q`, `node --test test/*.test.js`, and
 `node tools/smoke/smoke-partial-segmentation.mjs` against a scratch-profile app started

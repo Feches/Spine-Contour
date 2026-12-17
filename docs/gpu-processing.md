@@ -72,8 +72,8 @@ The local manifest is a nonempty JSON array, for example:
 
 ```json
 [
-  {"path": "films/lumbar.png", "region": "lumbar", "vertebra_model": "unet", "localizer": true},
-  {"path": "films/lumbar.png", "region": "lumbar", "vertebra_model": "hrnet", "localizer": false},
+  {"path": "films/lumbar.png", "region": "lumbar", "localizer": true},
+  {"path": "films/lumbar.png", "region": "lumbar", "localizer": false},
   {"path": "films/cervical.dcm", "region": "cervical", "anterior_side": "left"},
   {"path": "films/standing.png", "region": "full_spine"},
   {"path": "films/standing.png", "region": "auto"}

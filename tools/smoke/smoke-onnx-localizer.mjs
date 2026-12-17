@@ -49,7 +49,7 @@ try {
   check('crop choices disabled during batch', await cdp.evaluate("[...document.querySelectorAll('[aria-label=\"Crop localizer\"] button')].every(b=>b.disabled)"));
   await until("import('./renderer/store.js').then(m=>!m.getState().running&&!m.getState().batch)", 600000);
   check('all supplied images complete through ONNX with localizer off', await cdp.evaluate("import('./renderer/store.js').then(m=>m.getState().studies.every(s=>s.measurements&&s.qc.processing.runtime==='onnxruntime'&&s.qc.framing.crop_localizer===false&&!s.qc.framing.searched))"));
-  check('off reports real model stages without search', await cdp.evaluate("!window.onnxEvents.some(e=>e.stage==='search')&&['s1','femoral','vertebra','measuring','calibration','saving'].every(stage=>window.onnxEvents.some(e=>e.stage===stage))"));
+  check('off reports real model stages without search', await cdp.evaluate("!window.onnxEvents.some(e=>e.stage==='search')&&['s1','femoral','hrnet','measuring','calibration','saving'].every(stage=>window.onnxEvents.some(e=>e.stage===stage))"));
   const original = await cdp.evaluate("import('./renderer/store.js').then(m=>JSON.stringify(m.getState().studies[0].measurements))");
   await click('[aria-label="Crop localizer"] button:first-child');
   await until("window.spineContour.loadPerformance().then(s=>s.cropLocalizer===true)");

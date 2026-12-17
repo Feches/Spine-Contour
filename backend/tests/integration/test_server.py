@@ -65,7 +65,7 @@ def test_predict_endpoint_rejects_a_model_that_is_not_offered():
         files={"file": ("radiograph.png", upload.getvalue(), "image/png")},
     )
     assert response.status_code == 422
-    assert "available: unet, hrnet" in response.json()["detail"]
+    assert "available: hrnet" in response.json()["detail"]
 
 
 def test_predict_endpoint_rejects_an_ap_view_before_inference():
@@ -82,7 +82,7 @@ def test_predict_endpoint_rejects_an_ap_view_before_inference():
 def test_models_endpoint_lists_a_choice_only_for_the_vertebrae():
     response = TestClient(server.app).get("/models")
     assert response.status_code == 200
-    assert response.json() == {"vertebrae": ["unet", "hrnet"], "femoral": ["unet"], "s1": ["keypointrcnn"]}
+    assert response.json() == {"vertebrae": ["hrnet"], "femoral": ["unet"], "s1": ["keypointrcnn"]}
 
 
 def test_predict_endpoint_rejects_an_empty_upload():
