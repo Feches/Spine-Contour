@@ -519,7 +519,7 @@ export async function deletePrediction(id)      // → void   (plan 06) removes 
 export async function saveCsv(request)          // → string|null  absolute path, null if cancelled
 export async function openExternal(url)         // → void
 export async function exportBundle(request)     // → {path, written, filmsMissing, notRead, renamed, finalName}   (2026-10-15) request {parent, name, entries, appVersion}; writes only inside the folder the person chose; (2026-12-17) written under `<name> (incomplete)` and renamed when complete
-export async function readBundle(dir, { onProgress }) // → {manifest, entries}   (2026-10-15) reads a bundle folder; rejects when it is not one or is newer; (2026-12-17) onProgress(done, total)
+export async function readBundle(dir, { onProgress } = {}) // → {manifest, entries}   (2026-10-15) reads a bundle folder; rejects when it is not one or is newer; (2026-12-17) onProgress(done, total)
 export async function hashFilms(paths)          // → {[path]: string|null}   (2026-10-15) SHA-256 hex of each film, null when unreadable; at most 500 paths
 export async function importBundle(request)     // → {placed, skipped, failed}   (2026-10-15) request {dir, actions}; the one bundle function gated by assertWritable (rejects after disablePersistence)
 ```
@@ -1865,11 +1865,12 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
 - **`exportBundle({ parent, name, entries, appVersion, paths })`** takes `planExport`'s entries and the three absolute
   data folders, validates every entry before writing anything (a bad entry rejects `Invalid export entry.`), creates
   `<parent>/<name>` with a non-recursive `mkdir` and, on EEXIST, `<name>-2`, `-3` … (S1) (2026-12-17: it creates
-  `<parent>/<candidate> (incomplete)` instead, a candidate being passed over when `<candidate>` or its `(incomplete)` is
-  taken by a file or folder, and renames it to `<candidate>` when the export is complete; EPERM, EACCES or EBUSY is
-  retried 5 times, 200 ms apart, per candidate; EEXIST, ENOTEMPTY or a target now taken moves on to the next candidate;
-  when the rename cannot happen it resolves with `renamed: false`, `path` the working folder and `finalName` the name
-  to rename it to, and never rejects for the rename), then per entry writes
+  `<parent>/<candidate> (incomplete)`, skipping a candidate whose `<candidate>` is taken by a file or folder or whose
+  `(incomplete)` is; when the export is complete it renames to `<candidate>`, repeating that check before every rename,
+  retries included, so a candidate whose `(incomplete)` another export holds is passed over there too; EPERM, EACCES or
+  EBUSY is retried 5 times, 200 ms apart, per candidate; EEXIST, ENOTEMPTY or a target now taken moves on to the next;
+  when the rename cannot happen it resolves `renamed: false`, `path` the working folder, `finalName` the name to give it,
+  and never rejects for the rename), then per entry writes
   `study.json`, copies the sidecar, the record and the calibration reference when each exists and parses, and streams the
   film into `film/<fileName>` while hashing it (SHA-256 hex, the digest a model result stores as `source_sha256`). It
   resolves `{ path, written, filmsMissing, notRead, renamed, finalName }`: `path` is the folder actually created (2026-12-17:
@@ -1883,8 +1884,8 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
   destination, a read that breaks off): `The film <name> could not be written to the bundle. Is the folder full or
   read-only?`, `The sidecar for <name> …`, `The label record <file> …`, `The calibration reference for <name> …`, the
   partial file removed. A partial folder is left without a manifest (PB6).
-- **`readBundle(dir, { onProgress })`** resolves `{ manifest, entries }`, one entry per manifest row in order, each `{ dir, manifest,
-  study, record, has: { prediction, calibration, film }, filmPath, problems }`: `study` and `record` are the parsed
+- **`readBundle(dir, { onProgress } = {})`** resolves `{ manifest, entries }`, one entry per manifest row in order, each `{ dir, manifest,
+  study, record, has: { prediction, calibration, film }, filmPath, model, problems }`: `model` is the sidecar's facts, or null when there is no readable sidecar or the entry is unsafe or missing; `study` and `record` are the parsed
   `study.json` and label record (null when unreadable), `has.prediction` and `has.calibration` say whether the sidecar
   and the reference are there AND parse as JSON objects (S38), `has.film` whether the film is there, `filmPath` is the
   film's absolute path only when the row names one and the file is there (S3). `problems` holds `unsafe path` (a row
@@ -1918,7 +1919,7 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
 
 | Channel | `preload.js` / `api.js` | Reads | Writes | Gate |
 |---|---|---|---|---|
-| `export-bundle` | `exportBundle(request)` | the data folders' sidecars, records and references; each study's film at its `filePath` | only inside `<parent>/<name>` | none: it writes outside the data folder |
+| `export-bundle` | `exportBundle(request)` | the data folders' sidecars, records and references; each study's film at its `filePath` | only inside `<parent>/<name> (incomplete)`, renamed to `<parent>/<name>` when complete | none: it writes outside the data folder |
 | `read-bundle` | `readBundle(dir)` | the manifest, each `study.json` and record; each sidecar and reference parsed and dropped (S38); presence of the film; (2026-12-17) sends `bundle-read-progress` `{ done, total }` to the calling window, one per 100 ms plus the first and last, none after its reply | nothing | none |
 | `hash-films` | `hashFilms(paths)` | the films named, streamed; at most 500 paths (`Invalid request.` beyond) | nothing | none |
 | `import-bundle` | `importBundle(request)` | the bundle's sidecars, records and references | `predictions/<id>.json`, `labels/<name>`, the calibration store through its own `save`; unlinks a retired sidecar | `assertWritable()` |

@@ -1290,7 +1290,7 @@ test('readBundle reports (0, n), then each row read, and makes its last call bef
   const pending = readBundle(dir, { onProgress: (done, total) => calls.push({ done, total, late: resolved }) });
   pending.then(() => { resolved = true; });
   const result = await pending;
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(result.entries.length, 3);
   assert.deepEqual(calls.map(call => [call.done, call.total]), [[0, 3], [1, 3], [2, 3], [3, 3]]);
   assert.ok(calls.every(call => !call.late));
