@@ -71,15 +71,28 @@ function validateExport({ name, entries, paths }) {
   }
 }
 
-// <parent>/<name>, or <name>-2, <name>-3, ... when a folder of that name is already there. The renderer cannot list
-// the parent, so the clash is settled here: mkdir without `recursive` fails EEXIST rather than reusing the folder.
-async function createBundleFolder(parent, name) {
+// A bundle is written under `<name> (incomplete)` and renamed to `<name>` once its manifest is there, so a folder
+// that is copied or zipped mid-export is plainly marked as not whole.
+const WORKING_SUFFIX = ' (incomplete)';
+const RENAME_RETRIES = 5; // a synced or scanned parent can hold the new folder briefly (EPERM, EACCES, EBUSY)
+const RENAME_WAIT_MS = 200;
+const MAX_CANDIDATES = 1000;
+
+const candidateName = (name, attempt) => (attempt === 1 ? name : `${name}-${attempt}`);
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// The working folder <parent>/<name> (incomplete), or <name>-2 (incomplete), ... when that final name is taken by
+// anything (a file or a folder). The renderer cannot list the parent, so the clash is settled here: mkdir without
+// `recursive` fails EEXIST rather than reusing a folder. Resolves the working folder and the candidate number taken.
+async function createWorkingFolder(parent, name) {
   const failed = new Error('The bundle folder could not be created.');
-  for (let attempt = 1; attempt <= 1000; attempt += 1) {
-    const folder = path.join(parent, attempt === 1 ? name : `${name}-${attempt}`);
+  for (let attempt = 1; attempt <= MAX_CANDIDATES; attempt += 1) {
+    const finalName = candidateName(name, attempt);
+    if (await pathExists(path.join(parent, finalName))) continue;
+    const working = path.join(parent, finalName + WORKING_SUFFIX);
     try {
-      await mkdir(folder);
-      return folder;
+      await mkdir(working);
+      return { working, attempt };
     } catch (error) {
       if (error.code === 'EEXIST') continue;
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new Error('The folder was not found.');
@@ -87,6 +100,42 @@ async function createBundleFolder(parent, name) {
     }
   }
   throw failed;
+}
+
+// Rename the finished working folder to its final name. Never rejects: an export that cannot be renamed is still
+// complete, so it resolves `{ path: working, renamed: false, finalName }` and the toast says to rename it. A candidate
+// is passed over when anything holds its final name, or another export's working folder holds its working name. The
+// check runs right before every rename, because on Windows a folder renamed onto a file deletes the file (PR5).
+async function finishBundleFolder(parent, name, working, attempt) {
+  const kept = finalName => ({ path: working, renamed: false, finalName });
+  let candidate = attempt;
+  let retries = 0;
+  while (candidate <= MAX_CANDIDATES) {
+    const finalName = candidateName(name, candidate);
+    const target = path.join(parent, finalName);
+    const otherWorking = path.join(parent, finalName + WORKING_SUFFIX);
+    if ((await pathExists(target)) || (otherWorking !== working && await pathExists(otherWorking))) {
+      candidate += 1;
+      retries = 0;
+      continue;
+    }
+    try {
+      await rename(working, target);
+      return { path: target, renamed: true, finalName };
+    } catch (error) {
+      const held = ['EPERM', 'EACCES', 'EBUSY'].includes(error.code);
+      if (error.code === 'EEXIST' || error.code === 'ENOTEMPTY' || (held && await pathExists(target))) {
+        candidate += 1;
+        retries = 0;
+      } else if (held && retries < RENAME_RETRIES) {
+        retries += 1;
+        await wait(RENAME_WAIT_MS);
+      } else {
+        return kept(finalName);
+      }
+    }
+  }
+  return kept(candidateName(name, attempt));
 }
 
 // The end of the sentence an export rejects with when the bundle's own folder refuses a write (ruling S39).
@@ -145,10 +194,12 @@ async function copyFilm(filePath, studyDir, fileName) {
 }
 
 /**
- * Write a bundle: <parent>/<name>/ (or <name>-2, ... when taken), one subfolder per entry, then manifest.json LAST,
+ * Write a bundle under <parent>/<name> (incomplete)/ (or <name>-2, ... when taken), renamed to <name> once the
+ * manifest is written; one subfolder per entry, then manifest.json LAST,
  * so a bundle cut off mid-export has none and import refuses it. `entries` are renderer/data/bundle.js planExport's;
  * `paths` are the absolute predictions/, labels/ and calibrations/ folders; `appVersion` is the manifest's
- * `app_version`. Resolves `{ path, written, filmsMissing, notRead }`: `path` the folder actually created,
+ * `app_version`. Resolves `{ path, written, filmsMissing, notRead, renamed, finalName }`: `path` the final folder, or the working
+ * folder when `renamed` is false (the rename never happened; the export is still complete), `finalName` the final name,
  * `filmsMissing` the file names of films that were not there to copy (no path, not a file, or the source would not
  * open; the study is still written, and one with no file name is listed by its folder name), `notRead` the sidecars,
  * records and calibrations that exist and could not be read or parsed (left out), named `<file name> sidecar`, the
@@ -162,7 +213,7 @@ async function exportBundle({ parent, name, entries, appVersion, paths }) {
   validateExport({ name, entries, paths });
   if (typeof parent !== 'string' || !path.isAbsolute(parent)) throw new Error('The folder was not found.');
 
-  const bundlePath = await createBundleFolder(parent, name);
+  const { working: bundlePath, attempt } = await createWorkingFolder(parent, name);
   const filmsMissing = [];
   const notRead = [];
   const studies = [];
@@ -227,7 +278,7 @@ async function exportBundle({ parent, name, entries, appVersion, paths }) {
   } catch (_error) {
     throw new Error('The bundle could not be completed: its manifest could not be written.');
   }
-  return { path: bundlePath, written: studies.length, filmsMissing, notRead };
+  return { ...(await finishBundleFolder(parent, name, bundlePath, attempt)), written: studies.length, filmsMissing, notRead };
 }
 
 // ── Read ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -491,4 +542,4 @@ async function placeImport({ dir, actions, paths, saveCalibration } = {}) {
   return { placed, skipped, failed: null };
 }
 
-module.exports = { BUNDLE_SCHEMA, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport };
+module.exports = { BUNDLE_SCHEMA, WORKING_SUFFIX, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport };

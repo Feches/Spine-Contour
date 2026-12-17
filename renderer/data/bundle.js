@@ -123,7 +123,7 @@ const plural = (count, one, many) => (count === 1 ? one : many);
  * `notRead` holds sidecars, label records and calibration references (`<file name> sidecar`, the record's own name,
  * `<file name> calibration`), so its clause says files (ruling S40).
  */
-export function exportMessage({ path, written, filmsMissing = [], notRead = [] }) {
+export function exportMessage({ path, written, filmsMissing = [], notRead = [], renamed = true, finalName }) {
   const parts = [`Exported ${written} ${plural(written, 'study', 'studies')} to ${path}`];
   if (filmsMissing.length > 0) {
     const n = filmsMissing.length;
@@ -133,6 +133,7 @@ export function exportMessage({ path, written, filmsMissing = [], notRead = [] }
     const n = notRead.length;
     parts.push(`${n} ${plural(n, 'file', 'files')} could not be read (${notRead.join(', ')})`);
   }
+  if (renamed === false) parts.push(`the folder could not be renamed, but it is complete: rename it to ${finalName} before you copy it`);
   return parts.join(' · ');
 }
 

@@ -51,7 +51,9 @@ spine-contour-export-2026-10-15-1432/
   re-run it, window it on its full bit depth and move it like any film. The manifest records the film's SHA-256, which
   is how an import recognises a film it already holds.
 - **`manifest.json`** lists the films and is written last. A folder cut off mid-export has no manifest, and Import
-  refuses it with `This folder is not a Spine Contour bundle.` Delete such a folder and export again.
+  refuses it with `This folder is not a Spine Contour bundle.` Delete such a folder and export again. The whole export is
+  also written under `<name> (incomplete)` and renamed to `<name>` only once the manifest is there, so a folder still
+  named `(incomplete)` is not a whole bundle and should not be copied or zipped.
 
 Demo studies are never exported.
 
@@ -60,7 +62,11 @@ Demo studies are never exported.
 On the **Find** tab, beside Delete, the button reads **Export all**, or **Export N selected** when you have ticked rows.
 It follows the same rule as the CSV export (B6): the ticked rows that are visible, or every visible row when none is
 ticked, so the search box and the workspace and folder filters decide what goes in. Choose the folder to put the bundle
-in; cancelling does nothing. The button reads `Exporting…` until the toast.
+in; cancelling does nothing. The button reads `Exporting…` until the toast. The bundle is written into
+`<name> (incomplete)` and renamed to `<name>` when it is done. A leftover `(incomplete)` folder from an export that
+failed is never reused: the next export takes `<name>-2` and leaves it alone. When a synced or scanned parent folder
+(OneDrive, Google Drive, antivirus) holds the new folder, the rename is retried up to 5 times, 200 ms apart. If it
+still cannot happen, the export is complete under its working name and the toast says to rename it.
 
 The button is disabled, with the reason in its tooltip, while a run or a batch is in flight, while studies are not being
 saved (the tooltip names why), while another export or an import is running, and when no study is visible. It asks for no
@@ -76,6 +82,8 @@ The toast reads `Exported 12 studies to <the folder>`. When it can say more it a
   own file name) or a scale reference (named `<film> calibration`) exists in the library but could not be read, so that
   one piece is left out and the rest of the study is written (S37, S40). A study with no file name is named by its
   folder in the bundle.
+- `· the folder could not be renamed, but it is complete: rename it to <name> before you copy it`, last, when the rename
+  described above never happened.
 
 If the folder you chose cannot take the files, because the stick is full or the folder is read-only, the export stops
 instead with a sentence such as `The film a.png could not be written to the bundle. Is the folder full or read-only?`

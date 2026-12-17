@@ -2216,3 +2216,10 @@ test('importMessage says when an annotation file could not take its flags, befor
     `${head} \u00b7 the annotation file could not be updated for 2 films \u00b7 stopped at x.png: Disk full. Import the bundle again to continue.`,
   );
 });
+
+test('exportMessage adds the rename clause only when the folder could not be renamed', () => {
+  assert.equal(exportMessage({ path: 'P (incomplete)', written: 3, renamed: false, finalName: 'P' }),
+    'Exported 3 studies to P (incomplete) · the folder could not be renamed, but it is complete: rename it to P before you copy it');
+  assert.equal(exportMessage({ path: 'P', written: 3, renamed: true, finalName: 'P' }), 'Exported 3 studies to P');
+  assert.equal(exportMessage({ path: 'P', written: 3 }), 'Exported 3 studies to P', 'absent reads as renamed');
+});
