@@ -518,8 +518,8 @@ export async function readCsv(filePath)         // → string  (raw text)
 export async function deletePrediction(id)      // → void   (plan 06) removes predictions/<id>.json; ENOENT is not an error; rejects for the session after disablePersistence
 export async function saveCsv(request)          // → string|null  absolute path, null if cancelled
 export async function openExternal(url)         // → void
-export async function exportBundle(request)     // → {path, written, filmsMissing, notRead}   (2026-10-15) request {parent, name, entries, appVersion}; writes only inside the folder the person chose
-export async function readBundle(dir)           // → {manifest, entries}   (2026-10-15) reads a bundle folder; rejects when it is not one or is newer
+export async function exportBundle(request)     // → {path, written, filmsMissing, notRead, renamed, finalName}   (2026-10-15) request {parent, name, entries, appVersion}; writes only inside the folder the person chose; (2026-12-17) written under `<name> (incomplete)` and renamed when complete
+export async function readBundle(dir, { onProgress }) // → {manifest, entries}   (2026-10-15) reads a bundle folder; rejects when it is not one or is newer; (2026-12-17) onProgress(done, total)
 export async function hashFilms(paths)          // → {[path]: string|null}   (2026-10-15) SHA-256 hex of each film, null when unreadable; at most 500 paths
 export async function importBundle(request)     // → {placed, skipped, failed}   (2026-10-15) request {dir, actions}; the one bundle function gated by assertWritable (rejects after disablePersistence)
 ```
@@ -1202,7 +1202,7 @@ channel now reports real work. No timed stage labels or guessed whole-job percen
   total inference deadline. Two-second backend heartbeats keep healthy long jobs alive.
   Backend startup allows ten minutes, with bounded health probes. Standalone calibration
   uses `/calibrate-stream` with the same heartbeat/idle policy. Low-memory OCR allows sixty seconds per pass (standard: eight).
-- Preload exposes `onPredictionProgress(callback) → unsubscribe`, `cancelPredict(id)`,
+- Preload exposes `onPredictionProgress(callback) → unsubscribe`, (2026-12-17) `onBundleReadProgress(callback) → unsubscribe` (the callback gets one `{ done, total }`), `cancelPredict(id)`,
   `loadPerformance()`, `savePerformance(settings)`. `predict` optionally takes `requestId`.
   The main process owns the loopback connection and cancellation; renderer CSP is unchanged.
 - Inference/calibration jobs share a serialized worker lock around process-wide Torch
@@ -1864,10 +1864,16 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
   study's own `filePath` is read or written.
 - **`exportBundle({ parent, name, entries, appVersion, paths })`** takes `planExport`'s entries and the three absolute
   data folders, validates every entry before writing anything (a bad entry rejects `Invalid export entry.`), creates
-  `<parent>/<name>` with a non-recursive `mkdir` and, on EEXIST, `<name>-2`, `-3` … (S1), then per entry writes
+  `<parent>/<name>` with a non-recursive `mkdir` and, on EEXIST, `<name>-2`, `-3` … (S1) (2026-12-17: it creates
+  `<parent>/<candidate> (incomplete)` instead, a candidate being passed over when `<candidate>` or its `(incomplete)` is
+  taken by a file or folder, and renames it to `<candidate>` when the export is complete; EPERM, EACCES or EBUSY is
+  retried 5 times, 200 ms apart, per candidate; EEXIST, ENOTEMPTY or a target now taken moves on to the next candidate;
+  when the rename cannot happen it resolves with `renamed: false`, `path` the working folder and `finalName` the name
+  to rename it to, and never rejects for the rename), then per entry writes
   `study.json`, copies the sidecar, the record and the calibration reference when each exists and parses, and streams the
   film into `film/<fileName>` while hashing it (SHA-256 hex, the digest a model result stores as `source_sha256`). It
-  resolves `{ path, written, filmsMissing, notRead }`: `path` is the folder actually created. A film that is absent,
+  resolves `{ path, written, filmsMissing, notRead, renamed, finalName }`: `path` is the folder actually created (2026-12-17:
+  the final folder when `renamed`, else the working folder). A film that is absent,
   not a file, whose source will not open or whose study has no safe file name is listed in `filmsMissing`, leaves
   `film` and `film_sha256` null and does not stop the study (Review Focus 3, PB6, S4); a sidecar, record or reference
   that exists and cannot be read or parsed is listed in `notRead` and left out, named `<fileName> sidecar`, the record's
@@ -1877,17 +1883,23 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
   destination, a read that breaks off): `The film <name> could not be written to the bundle. Is the folder full or
   read-only?`, `The sidecar for <name> …`, `The label record <file> …`, `The calibration reference for <name> …`, the
   partial file removed. A partial folder is left without a manifest (PB6).
-- **`readBundle(dir)`** resolves `{ manifest, entries }`, one entry per manifest row in order, each `{ dir, manifest,
+- **`readBundle(dir, { onProgress })`** resolves `{ manifest, entries }`, one entry per manifest row in order, each `{ dir, manifest,
   study, record, has: { prediction, calibration, film }, filmPath, problems }`: `study` and `record` are the parsed
   `study.json` and label record (null when unreadable), `has.prediction` and `has.calibration` say whether the sidecar
   and the reference are there AND parse as JSON objects (S38), `has.film` whether the film is there, `filmPath` is the
   film's absolute path only when the row names one and the file is there (S3). `problems` holds `unsafe path` (a row
-  with any path failing `isSafeName`, which is then not read at all), `study.json unreadable`, `label record
+  with any path failing `isSafeName`, which is then not read at all), (2026-12-17) `folder missing` (a safe row whose folder
+  is not a directory: nothing of it is read, same keys as the unsafe-path entry), `study.json unreadable`, `label record
   unreadable` (S12), `sidecar unreadable` or `calibration unreadable` (a named file that is there and does not parse,
   S38). It rejects `This folder is not a Spine Contour bundle.` for a missing, unparseable or schemaless manifest or one
   without a `studies` array, and `This bundle was written by a newer Spine Contour (schema <id>). Update the app to
   import it.` for another schema. Sidecars and references are parsed, checked and dropped, films only checked for:
-  none of them reaches the result (PB2).
+  none of them reaches the result (PB2). (2026-12-17) `onProgress(done, total)` is called with `(0, total)` once the
+  manifest validates, then `(i + 1, total)` after each row, the last call before the promise resolves; a throwing
+  callback is ignored; a refused manifest reports nothing.
+- **`throttledProgress(send, intervalMs, now)`** (2026-12-17) is pure: it returns `(done, total) => void`, forwarding the
+  first call, the last (`done === total`) and at most one per `intervalMs` between them. It never sets a timer, so
+  nothing follows `readBundle`'s reply.
 - **`hashFiles(paths)`** resolves `{ [path]: sha256 | null }`, streamed one file after another.
 - **`placeImport({ dir, actions, paths, saveCalibration })`**: per action `{ kind: 'add' | 'update', dir, id, prediction:
   'prediction.json' | null, deleteLocalPrediction, label: { from, to } | null, calibration: 'calibration.json' | null }`,
@@ -1907,7 +1919,7 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
 | Channel | `preload.js` / `api.js` | Reads | Writes | Gate |
 |---|---|---|---|---|
 | `export-bundle` | `exportBundle(request)` | the data folders' sidecars, records and references; each study's film at its `filePath` | only inside `<parent>/<name>` | none: it writes outside the data folder |
-| `read-bundle` | `readBundle(dir)` | the manifest, each `study.json` and record; each sidecar and reference parsed and dropped (S38); presence of the film | nothing | none |
+| `read-bundle` | `readBundle(dir)` | the manifest, each `study.json` and record; each sidecar and reference parsed and dropped (S38); presence of the film; (2026-12-17) sends `bundle-read-progress` `{ done, total }` to the calling window, one per 100 ms plus the first and last, none after its reply | nothing | none |
 | `hash-films` | `hashFilms(paths)` | the films named, streamed; at most 500 paths (`Invalid request.` beyond) | nothing | none |
 | `import-bundle` | `importBundle(request)` | the bundle's sidecars, records and references | `predictions/<id>.json`, `labels/<name>`, the calibration store through its own `save`; unlinks a retired sidecar | `assertWritable()` |
 

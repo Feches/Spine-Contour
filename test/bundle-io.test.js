@@ -471,34 +471,39 @@ test('a sidecar, label record or calibration that cannot be written to the bundl
 // ── readBundle ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('readBundle refuses a folder without a manifest, a manifest with another schema, and a newer schema with the spec\'s messages', async () => {
+  const calls = [];
+  const quiet = { onProgress: (...args) => calls.push(args) };
   const notBundle = { message: 'This folder is not a Spine Contour bundle.' };
   const empty = await tempDir('spine-contour-bundle-read-');
-  await assert.rejects(readBundle(empty), notBundle);
-  await assert.rejects(readBundle(path.join(empty, 'missing-folder')), notBundle);
+  await assert.rejects(readBundle(empty, quiet), notBundle);
+  await assert.rejects(readBundle(path.join(empty, 'missing-folder'), quiet), notBundle);
 
   await writeFile(path.join(empty, 'manifest.json'), '{ not json');
-  await assert.rejects(readBundle(empty), notBundle);
+  await assert.rejects(readBundle(empty, quiet), notBundle);
 
   for (const manifest of ['null', '[]', '"text"', '5', '{}', '{"studies":[]}', '{"schema":5,"studies":[]}', '{"schema":"","studies":[]}']) {
     await writeFile(path.join(empty, 'manifest.json'), manifest);
-    await assert.rejects(readBundle(empty), notBundle, manifest);
+    await assert.rejects(readBundle(empty, quiet), notBundle, manifest);
   }
 
   // The right schema without a studies array is not a bundle either.
   for (const manifest of [{ schema: BUNDLE_SCHEMA }, { schema: BUNDLE_SCHEMA, studies: {} }, { schema: BUNDLE_SCHEMA, studies: 'x' }]) {
     await writeFile(path.join(empty, 'manifest.json'), JSON.stringify(manifest));
-    await assert.rejects(readBundle(empty), notBundle, JSON.stringify(manifest));
+    await assert.rejects(readBundle(empty, quiet), notBundle, JSON.stringify(manifest));
   }
 
   // Another schema string gets the newer-app message, checked before anything else about the manifest.
   await writeFile(path.join(empty, 'manifest.json'), JSON.stringify({ schema: 'spinecontour.bundle/2', studies: [] }));
-  await assert.rejects(readBundle(empty), {
+  await assert.rejects(readBundle(empty, quiet), {
     message: 'This bundle was written by a newer Spine Contour (schema spinecontour.bundle/2). Update the app to import it.',
   });
   await writeFile(path.join(empty, 'manifest.json'), JSON.stringify({ schema: 'something-else' }));
-  await assert.rejects(readBundle(empty), {
+  await assert.rejects(readBundle(empty, quiet), {
     message: 'This bundle was written by a newer Spine Contour (schema something-else). Update the app to import it.',
   });
+
+  // A refused manifest reports no progress.
+  assert.deepEqual(calls, []);
 });
 
 // A bundle written by hand, so the reader is tested on its own.
@@ -1283,8 +1288,9 @@ test('readBundle reports (0, n), then each row read, and makes its last call bef
   const calls = [];
   let resolved = false;
   const pending = readBundle(dir, { onProgress: (done, total) => calls.push({ done, total, late: resolved }) });
+  pending.then(() => { resolved = true; });
   const result = await pending;
-  resolved = true;
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(result.entries.length, 3);
   assert.deepEqual(calls.map(call => [call.done, call.total]), [[0, 3], [1, 3], [2, 3], [3, 3]]);
   assert.ok(calls.every(call => !call.late));
