@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  barOnlyChange, FIND_KEY_SLOTS, formatDate, importCountText, matchesQuery, newStudy, readProgressApplies,
-  studyFromFile,
+  barOnlyChange, exportBundleTo, FIND_KEY_SLOTS, formatDate, importCountText, matchesQuery, newStudy,
+  readProgressApplies, studyFromFile,
 } from '../renderer/screens/studies.js';
+import { exportMessage } from '../renderer/data/bundle.js';
+import { TOAST_MAX_MS } from '../renderer/components/toast.js';
+import { getState, setState } from '../renderer/store.js';
 
 test('formatDate renders a short month/day/year', () => {
   // Noon UTC renders as the same calendar day from UTC-12 to UTC+11, so this holds on the
@@ -213,4 +216,60 @@ test('barOnlyChange is false while a header menu is open', () => {
   const last = keyOf();
   const key = [...last]; key[PENDING] = {};
   assert.equal(barOnlyChange(key, last, true), false);
+});
+
+// (2026-12-17, bundle transfer safety, controller ruling R10) exportBundleTo's closing toast, on the real store, with the
+// bridge's exportBundle and the window's close listener stubbed on globalThis.window as test/failure-run.test.js stubs
+// the bridge, and `document` only for ifFocusDropped (nothing is mounted, so refreshTable paints nothing). setTimeout
+// is mocked, every timer left is fired, and the store, window and document are put back. One real study, SP-9930, an
+// id no other test file uses.
+const EXPORTED = 'C:\\out\\spine-contour-export-2026-12-17-1432';
+async function exportWith(t, result) {
+  const saved = getState();
+  const hadWindow = Object.hasOwn(globalThis, 'window'), oldWindow = globalThis.window;
+  const hadDocument = Object.hasOwn(globalThis, 'document'), oldDocument = globalThis.document;
+  const requests = [];
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  globalThis.window = {
+    spineContour: { exportBundle: async (request) => { requests.push(request); return result; } },
+    addEventListener() {}, removeEventListener() {},
+  };
+  globalThis.document = { activeElement: null, body: null };
+  try {
+    setState({
+      studies: [newStudy({ id: 'SP-9930', fileName: 'export_9930.png', filePath: null })],
+      running: null, batch: null, deletingStudies: false, flagsBusy: null, query: '', paramSelected: [], toast: '',
+    });
+    await exportBundleTo('C:\\out');
+    const seen = { requests: requests.length, toast: getState().toast, sticky: getState().toastSticky };
+    t.mock.timers.tick(TOAST_MAX_MS);
+    seen.after = getState().toast;
+    return seen;
+  } finally {
+    t.mock.timers.runAll();
+    if (hadWindow) globalThis.window = oldWindow; else delete globalThis.window;
+    if (hadDocument) globalThis.document = oldDocument; else delete globalThis.document;
+    setState(saved);
+  }
+}
+
+test('an export whose folder could not be renamed asks for a sticky toast, which outlasts the longest plain one', async (t) => {
+  const result = { path: `${EXPORTED} (incomplete)`, written: 1, filmsMissing: [], notRead: [], renamed: false,
+    finalName: 'spine-contour-export-2026-12-17-1432' };
+  const seen = await exportWith(t, result);
+  assert.equal(seen.requests, 1, 'the export ran');
+  assert.equal(seen.toast, exportMessage(result));
+  assert.ok(seen.toast.endsWith('rename it to spine-contour-export-2026-12-17-1432 before you copy it'), seen.toast);
+  assert.equal(seen.sticky, true);
+  assert.equal(seen.after, exportMessage(result), 'still up after TOAST_MAX_MS');
+});
+
+test('a renamed export\'s toast is plain and goes after its time, as before', async (t) => {
+  const result = { path: EXPORTED, written: 1, filmsMissing: [], notRead: [], renamed: true,
+    finalName: 'spine-contour-export-2026-12-17-1432' };
+  const seen = await exportWith(t, result);
+  assert.equal(seen.requests, 1, 'the export ran');
+  assert.equal(seen.toast, `Exported 1 study to ${EXPORTED}`);
+  assert.equal(seen.sticky, false);
+  assert.equal(seen.after, '', 'dismissed by TOAST_MAX_MS');
 });

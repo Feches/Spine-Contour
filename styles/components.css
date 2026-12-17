@@ -303,6 +303,11 @@
   transform: translate(-50%, 0);
   animation: riseIn .18s ease both;
 }
+/* (2026-12-17, ruling R10) A sticky toast has no dismiss timer: a click dismisses it. Only a visible one has the class. */
+.toast-sticky {
+  pointer-events: auto;
+  cursor: pointer;
+}
 
 /* Sidebar */
 .sidebar {

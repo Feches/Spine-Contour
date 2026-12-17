@@ -84,7 +84,8 @@ The toast reads `Exported 12 studies to <the folder>`. When it can say more it a
   one piece is left out and the rest of the study is written (S37, S40). A study with no file name is named by its
   folder in the bundle.
 - `· the folder could not be renamed, but it is complete: rename it to <name> before you copy it`, last, when the rename
-  described above never happened.
+  described above never happened. This toast stays until you click it (or the next toast replaces it), so it is still
+  there when you come back to a long export; every other toast goes by itself (2026-12-17).
 
 If the folder you chose cannot take the files, because the stick is full or the folder is read-only, the export stops
 instead with a sentence such as `The film a.png could not be written to the bundle. Is the folder full or read-only?`

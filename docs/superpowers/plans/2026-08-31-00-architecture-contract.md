@@ -169,7 +169,11 @@ renderer/                         (new)
   components/clinical-data.js     drawer; exports mountClinicalData(host) → {update} (plan 06) — rows from
                                   visibleStudies(state), [open] until plan 07; a Study group of four cells (2026-09-07, spec §9)
   components/toast.js             showToast(message), render(state); toastDuration(text) (2026-09-08): 2.2 s to forty characters,
-                                  then 40 ms per character, capped at 8 s, for every toast
+                                  then 40 ms per character, capped at 8 s, for every toast; (2026-12-17, bundle transfer
+                                  safety, ruling R10) showToast(message, { sticky }): a sticky toast arms no timer and goes
+                                  when clicked (dismissToast) or replaced; state.toastSticky, in router.js TOAST_KEYS, tells
+                                  render (toastProps) to add `.toast-sticky` and the click; exportBundleTo's rename-failed
+                                  toast is the one sticky caller
   components/checkbox.js          (2026-09-08) checkbox({key, keyAttr, label, checked, note, ariaLabel, indeterminate, onChange, onClick})
                                   — the tick box both Studies tabs build; keyAttr is data-param-key (grid) or data-find-key (list)
   components/status-badge.js      (2026-09-10) statusBadge(status, title), unsupportedViewBadge(view) — the one badge both screens
@@ -490,7 +494,8 @@ a draw function must blank a layer, never freeze the application.
   fields: [],               // string[] active clinical field names — seeded at bootstrap with
                             // clinicalFieldNames(studies) (plan 06); session-only otherwise
   dataOpen: true,
-  toast: ''
+  toast: '',
+  toastSticky: false        // (2026-12-17, ruling R10) true while the toast up is sticky; written only by components/toast.js
 }
 ```
 

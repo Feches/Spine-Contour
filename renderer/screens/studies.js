@@ -1194,7 +1194,10 @@ export async function exportBundleTo(parentDir) {
     await recordWritesSettled();
     const { name, entries } = planExport(rows, new Date());
     const result = await exportBundle({ parent: parentDir, name, entries, appVersion: appVersion() });
-    showToast(exportMessage(result));
+    // (2026-12-17, controller ruling R10) A folder that could not be renamed keeps ` (incomplete)` until the person
+    // renames it, and only this toast says so: it stays until clicked or replaced. Every other export toast is plain.
+    if (result?.renamed === false) showToast(exportMessage(result), { sticky: true });
+    else showToast(exportMessage(result));
   } catch (error) {
     showToast(error?.message || 'The export failed.');
   } finally {
