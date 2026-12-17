@@ -1059,10 +1059,10 @@ count texts (`Merging 0 of 24…` to `Merging 24 of 24…`, then `Writing 0 of 2
 Bundle transfer safety (spec `docs/superpowers/specs/2026-12-17-bundle-transfer-safety-design.md`; plan
 `docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md`, Task 5; ruling PR4) writes an export under `<name>
 (incomplete)` and renames it when complete, refuses to close the window while an export runs, skips a film whose study
-folder is not in the bundle as `missing from the bundle folder`, and shows the read's count in the bar from the click to
-Import. Phase g checks each on screen, on profile G (`%TEMP%\spine-contour-bundle-g`, fresh), with six synthetic films,
-`SP-9440`–`SP-9445` (`transfer-safety-9440.png` …, each its own grey and caption), built as phase f's are (`writeFilm`,
-`injectSegmented`).
+folder is not in the bundle as `missing from the bundle folder`, and shows the read's count in the bar from the Import
+bundle… click until the prompt opens. Phase g checks each on screen, on profile G (`%TEMP%\spine-contour-bundle-g`,
+fresh), with six synthetic films, `SP-9440`–`SP-9445` (`transfer-safety-9440.png` …, each its own grey and caption),
+built as phase f's are (`writeFilm`, `injectSegmented`).
 
 - **g1.** The six exported together: the toast `Exported 6 studies to
   <%TEMP%>\spine-contour-bundle-out-g\spine-contour-export-<date>-<time>`; `spine-contour-bundle-out-g\` holds that one
