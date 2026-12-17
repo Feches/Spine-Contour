@@ -24,6 +24,8 @@ import { projectionRegion } from './level-projection.js';
 import { LEVEL_CODES, kindOf, sameGeometry } from './levels.js';
 
 export const BUNDLE_SCHEMA = 'spinecontour.bundle/1';
+// Mirrors bundle-io.js's FOLDER_MISSING: the problem readBundle gives a listed study folder that is not there.
+export const FOLDER_MISSING = 'folder missing';
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 
@@ -149,7 +151,8 @@ const OUTSIDE_IMAGE = 'hand levels outside the image';
 const SEGMENTATION_MISSING = 'its saved segmentation is missing';
 const SEGMENTATION_UNREAD = 'its saved segmentation could not be read';
 const MALFORMED = 'malformed';
-const SKIP_REASONS = [ALREADY_IN_LIBRARY, BEING_EDITED, RECORD_DAMAGED, OUTSIDE_IMAGE, SEGMENTATION_MISSING, SEGMENTATION_UNREAD, MALFORMED];
+const MISSING = 'missing from the bundle folder';
+const SKIP_REASONS = [ALREADY_IN_LIBRARY, BEING_EDITED, RECORD_DAMAGED, OUTSIDE_IMAGE, SEGMENTATION_MISSING, SEGMENTATION_UNREAD, MALFORMED, MISSING];
 
 // (HW25, P22) Why a matched film takes none of the bundle's levels.
 const BUNDLE_OUTSIDE = 'outside the image';
@@ -240,7 +243,7 @@ const localRecordDamaged = read => read?.status === 'damaged' || (read?.status =
 function decide(entries, locals, { localHashes, localRecords, unsaved }) {
   const found = entries.map(entry => {
     const study = trustedStudy(entry);
-    if (study === null) return { malformed: true };
+    if (study === null) return entry?.problems?.includes?.(FOLDER_MISSING) ? { missing: true } : { malformed: true };
     const local = findLocal(entry, study, locals, localHashes, localRecords);
     return { study, local };
   });
@@ -254,6 +257,7 @@ function decide(entries, locals, { localHashes, localRecords, unsaved }) {
   });
 
   return found.map((item, index) => {
+    if (item.missing) return { skip: MISSING };
     if (item.malformed) return { skip: MALFORMED };
     if (!item.local) return { add: item.study };
     // A study with unsaved edits, or whose annotation file is damaged, is left alone whatever the bundle holds; every
@@ -691,8 +695,19 @@ export function importPromptText(plan, dir) {
   if (merging > 0) clauses.push(`${merging} to merge${conflicts > 0 ? ` (${conflicts} ${plural(conflicts, 'conflict', 'conflicts')})` : ''}`);
   if (count(plan.flag) > 0) clauses.push(`${plan.flag.length} flags only`);
   if (adding > 0) clauses.push(`${adding} to add`);
-  if (count(plan.skip) > 0) clauses.push(`${plan.skip.length} to skip`);
-  return `Import from ${lastSegment(dir)}: ${clauses.join(' · ')}.${adding > 0 ? ' The films stay in this folder, so keep it where it is.' : ''}`;
+  // Missing films are counted apart. The skip count subtracts them rather than filtering, so a sparse or bare-number
+  // skip list still counts every slot.
+  const missing = Array.isArray(plan.skip) ? plan.skip.filter(skip => skip?.reason === MISSING).length : 0;
+  const skipping = count(plan.skip) - missing;
+  if (skipping > 0) clauses.push(`${skipping} to skip`);
+  if (missing > 0) clauses.push(`${missing} missing`);
+  let text = `Import from ${lastSegment(dir)}: ${clauses.join(' · ')}.${adding > 0 ? ' The films stay in this folder, so keep it where it is.' : ''}`;
+  if (missing > 0) {
+    text += missing === 1
+      ? ' 1 film listed in this bundle is not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include it.'
+      : ` ${missing} films listed in this bundle are not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include them.`;
+  }
+  return text;
 }
 
 // 'already in the library: a, b; being edited: c': the skipped names grouped by reason, the known reasons in their
@@ -704,7 +719,12 @@ function skipSummary(skipped) {
     byReason.get(reason).push(fileName);
   }
   const reasons = [...SKIP_REASONS, ...[...byReason.keys()].filter(reason => !SKIP_REASONS.includes(reason))];
-  return reasons.filter(reason => byReason.has(reason)).map(reason => `${reason}: ${byReason.get(reason).join(', ')}`).join('; ');
+  // Missing films can number in the hundreds (a zip cut short), so five are named; every other reason names every film.
+  const named = reason => {
+    const names = byReason.get(reason);
+    return reason === MISSING && names.length > LISTED ? `${names.slice(0, LISTED).join(', ')}, …` : names.join(', ');
+  };
+  return reasons.filter(reason => byReason.has(reason)).map(reason => `${reason}: ${named(reason)}`).join('; ');
 }
 
 // ` · <n> <label>: a (reason), b (reason)`, `listed` names then `, …` (five by default; Infinity names them all); '' for

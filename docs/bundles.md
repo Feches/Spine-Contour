@@ -143,6 +143,11 @@ bundle written by a newer Spine Contour than the one importing it with `This bun
   `being edited` (the film has unsaved edits), `annotation file damaged`, `hand levels outside the image`, `its saved
   segmentation is missing` or `malformed`. A damaged file in the bundle (a `study.json`, label record, model result or
   scale reference that cannot be read) makes that one film `malformed` and never stops the others (S38).
+- **A film whose folder is not in the bundle folder** is skipped as `missing from the bundle folder`, not `malformed`.
+  It happens when the folder was zipped or copied before the export finished. The prompt counts these apart (`523
+  missing`) and says so in a plain sentence ending `Export again to include them.`; the toasts name the first five and
+  then `, …`, where every other reason still names every film. A folder that is there but empty (a zip cut inside
+  one folder) stays `malformed`.
 
 The import button is disabled, like Export, while a run, a batch (Segment or Re-segment), an export or another import
 is in flight, and while studies are not being saved. While an import reads files it reads `Importing…`, and the bar's
@@ -249,6 +254,7 @@ newer-wins gate for the film as a whole.
 | held; it has a model result whose stored result is missing or not its own, the bundle has none, and either side has a hand level it would show or an annotation file the merge would rewrite (P16; final review FW-4) | skipped, `its saved segmentation is missing` |
 | held; its own stored result is there but could not be read (another program holds it open, or the file is not a stored result), and it would have been the base (final review FW-5) | skipped, `its saved segmentation could not be read` |
 | `study.json` or a named label record missing or damaged, a model result or scale reference damaged, or a path outside its folder | skipped, `malformed` |
+| a study folder the manifest lists is not in the bundle folder | skipped, `missing from the bundle folder` |
 
 **The base** (HW13) is a model result:
 

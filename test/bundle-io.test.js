@@ -7,8 +7,8 @@ import { createRequire } from 'node:module';
 import { Writable } from 'node:stream';
 import path from 'node:path';
 import os from 'node:os';
-import { BUNDLE_SCHEMA, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport } from '../bundle-io.js';
-import { BUNDLE_SCHEMA as RENDERER_SCHEMA } from '../renderer/data/bundle.js';
+import { BUNDLE_SCHEMA, FOLDER_MISSING, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport } from '../bundle-io.js';
+import { BUNDLE_SCHEMA as RENDERER_SCHEMA, FOLDER_MISSING as RENDERER_FOLDER_MISSING } from '../renderer/data/bundle.js';
 
 const dirs = [];
 
@@ -1241,4 +1241,39 @@ test('any other rename error keeps the working name at once, with no retry', asy
   assert.equal(result.finalName, 'bundle');
   assert.equal(spy.times.length, 1);
   assert.ok(resolvedAt - spy.times[0] < 150, 'no wait');
+});
+
+// ── Films missing from the bundle folder ────────────────────────────────────────────────────────────────────────────
+
+test('FOLDER_MISSING matches renderer/data/bundle.js', () => {
+  assert.equal(FOLDER_MISSING, RENDERER_FOLDER_MISSING);
+  assert.equal(FOLDER_MISSING, 'folder missing');
+});
+
+const threeRows = () => [row({ dir: 'a' }), row({ dir: 'b', source_id: 'SP-1001' }), row({ dir: 'c', source_id: 'SP-1002' })];
+const studyFiles = dirName => ({ [`${dirName}/study.json`]: JSON.stringify({ id: 'SP-1000', source: 'real', fileName: 'a.dcm' }) });
+
+test('readBundle marks a listed study folder that is not there as "folder missing" and reads nothing of it', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('c') });
+  const { manifest, entries } = await readBundle(dir);
+  assert.deepEqual(entries[1].problems, ['folder missing']);
+  assert.equal(entries[1].dir, 'b');
+  assert.deepEqual(entries[1].manifest, manifest.studies[1]);
+  assert.equal(entries[1].study, null);
+  assert.equal(entries[1].record, null);
+  assert.equal(entries[1].filmPath, null);
+  assert.equal(entries[1].model, null);
+  assert.deepEqual(entries[1].has, { prediction: false, calibration: false, film: false });
+  assert.deepEqual(Object.keys(entries[1]).sort(), ['dir', 'filmPath', 'has', 'manifest', 'model', 'problems', 'record', 'study']);
+  assert.ok(!entries[0].problems.includes('folder missing') && !entries[2].problems.includes('folder missing'));
+  assert.notEqual(entries[0].study, null);
+  assert.notEqual(entries[2].study, null);
+});
+
+test('a listed study folder that is there but empty is still unreadable, not missing (spec C3)', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('c') });
+  await mkdir(path.join(dir, 'b'));
+  const { entries } = await readBundle(dir);
+  assert.deepEqual(entries[1].problems.slice(0, 1), ['study.json unreadable']);
+  assert.ok(!entries[1].problems.includes('folder missing'));
 });

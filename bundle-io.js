@@ -20,6 +20,8 @@ const { writeJsonAtomic, readJsonOrNull, sidecarFacts } = require('./store-io.js
 // Mirrors renderer/data/bundle.js's BUNDLE_SCHEMA so this root module stays standalone (it cannot import the
 // renderer's ES modules); test/bundle-io.test.js asserts the two stay equal.
 const BUNDLE_SCHEMA = 'spinecontour.bundle/1';
+// Mirrors renderer/data/bundle.js's FOLDER_MISSING: the problem a listed study folder that is not there carries.
+const FOLDER_MISSING = 'folder missing';
 
 const NOT_A_BUNDLE = 'This folder is not a Spine Contour bundle.';
 const INVALID_ENTRY = 'Invalid export entry.';
@@ -46,6 +48,7 @@ function isSafeName(name) {
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isFile = target => stat(target).then(info => info.isFile(), () => false);
+const isDirectory = target => stat(target).then(info => info.isDirectory(), () => false);
 const pathExists = target => stat(target).then(() => true, () => false);
 
 // ── Export ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -331,6 +334,14 @@ async function readEntry(root, row) {
     };
   }
   const studyDir = path.join(root, row.dir);
+  // A listed folder that is not there (a bundle zipped or copied before its export finished) is missing, not malformed.
+  // A folder that is there and empty is not missing: it falls through and fails to read study.json (spec C3).
+  if (!(await isDirectory(studyDir))) {
+    return {
+      dir, manifest: row, study: null, record: null,
+      has: { prediction: false, calibration: false, film: false }, filmPath: null, model: null, problems: [FOLDER_MISSING],
+    };
+  }
   const problems = [];
   const study = await readJsonObject(path.join(studyDir, 'study.json'));
   if (study === null) problems.push('study.json unreadable');
@@ -362,7 +373,8 @@ async function readEntry(root, row) {
  * unless the row names one and it is there). `has.prediction` and `has.calibration` are true only when the named file
  * is there and parses as a JSON object; one that is there and does not parse adds the problem `sidecar unreadable` or
  * `calibration unreadable` (ruling S38). A row with any unsafe path is not read at all: `problems` is
- * `['unsafe path']`, everything else null or false. Sidecars are parsed, checked and reduced to `model`, calibrations parsed, checked and dropped, and
+ * `['unsafe path']`, everything else null or false. A row with a safe `dir` whose folder is not a directory is the same
+ * shape with `problems` `['folder missing']`; an existing but empty folder is not missing (it fails on study.json). Sidecars are parsed, checked and reduced to `model`, calibrations parsed, checked and dropped, and
  * films only checked for: none of them reaches the result whole. Rejects when the folder is not a bundle, or was written by
  * a newer app.
  */
@@ -542,4 +554,4 @@ async function placeImport({ dir, actions, paths, saveCalibration } = {}) {
   return { placed, skipped, failed: null };
 }
 
-module.exports = { BUNDLE_SCHEMA, WORKING_SUFFIX, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport };
+module.exports = { BUNDLE_SCHEMA, FOLDER_MISSING, WORKING_SUFFIX, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport };

@@ -2225,3 +2225,43 @@ test('exportMessage adds the rename clause only when the folder could not be ren
   assert.equal(exportMessage({ path: 'P (incomplete)', written: 3, filmsMissing: ['a.png'], notRead: ['b.png sidecar'], renamed: false, finalName: 'P' }),
     'Exported 3 studies to P (incomplete) · 1 film was not found and was left out (a.png) · 1 file could not be read (b.png sidecar) · the folder could not be renamed, but it is complete: rename it to P before you copy it');
 });
+
+// ── Films missing from the bundle folder ────────────────────────────────────────────────────────────────────────────
+
+const missingFilms = n => Array.from({ length: n }, (_, i) => ({ fileName: `m${i}.png`, reason: 'missing from the bundle folder' }));
+
+test('an entry whose folder is missing is skipped as "missing from the bundle folder"; others stay malformed', () => {
+  const entries = [
+    entryFor('a', { hash: HASH_A }),
+    entryFor('gone', { fileName: 'gone.png', rawStudy: null, problems: ['folder missing'] }),
+    entryFor('bad', { fileName: 'bad.png', rawStudy: null, problems: ['study.json unreadable'] }),
+  ];
+  const plan = planOf(entries);
+  assert.deepEqual(plan.skip, [
+    { fileName: 'gone.png', reason: 'missing from the bundle folder' },
+    { fileName: 'bad.png', reason: 'malformed' },
+  ]);
+});
+
+test('importPromptText counts missing films apart from the other skips and explains them', () => {
+  const tail = ' The films stay in this folder, so keep it where it is.';
+  const why = (n) => n === 1
+    ? ' 1 film listed in this bundle is not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include it.'
+    : ` ${n} films listed in this bundle are not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include them.`;
+  assert.equal(importPromptText({ add: Array(1777), merge: [], flag: [], skip: missingFilms(523), conflicts: 0 }, 'b'),
+    `Import from b: 1777 to add · 523 missing.${tail}${why(523)}`);
+  assert.equal(importPromptText({ add: [1], merge: [], flag: [], skip: [...missingFilms(1), { fileName: 'x', reason: 'malformed' }], conflicts: 0 }, 'b'),
+    `Import from b: 1 to add · 1 to skip · 1 missing.${tail}${why(1)}`);
+  assert.equal(importPromptText({ add: [], merge: [1], flag: [], skip: missingFilms(2), conflicts: 0 }, 'b'),
+    `Import from b: 1 to merge · 2 missing.${why(2)}`);
+});
+
+test('the toasts name five missing films and then "…"; other reasons still name every film', () => {
+  const skipped = [...missingFilms(7), { fileName: 'x', reason: 'malformed' }, { fileName: 'y', reason: 'malformed' }];
+  assert.equal(importMessage({ added: 4, merged: 0, skipped }),
+    'Imported 4 studies, merged 0, skipped 9 (malformed: x, y; missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png, …)');
+  assert.equal(nothingToImportMessage({ add: [], merge: [], flag: [], skip: missingFilms(7), bundleLevelsRefused: [] }),
+    'Nothing to import: missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png, …');
+  assert.equal(nothingToImportMessage({ add: [], merge: [], flag: [], skip: missingFilms(5), bundleLevelsRefused: [] }),
+    'Nothing to import: missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png');
+});
