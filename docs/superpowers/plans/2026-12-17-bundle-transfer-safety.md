@@ -229,7 +229,9 @@ Expected: the new tests FAIL. The leftover-name assertions fail, because the fol
 - `exportMessage`: when `renamed === false`, push the clause from Global Constraints with `finalName`.
 - `docs/bundles.md`:
   - The export is written under `<name> (incomplete)` and renamed when it is done.
-  - A folder still named `(incomplete)` is not a whole bundle and should not be copied.
+  - A folder still named `(incomplete)` is not a whole bundle (do not copy or zip it), unless the export's message said
+    the folder could not be renamed but is complete. Such a folder holds `manifest.json`, which is written last; rename
+    it to the name the message gave before you copy it.
   - A rename that cannot happen leaves a complete export, and its toast says to rename it.
 
 - [ ] **Step 6: Run the tests and confirm they pass**

@@ -53,7 +53,9 @@ spine-contour-export-2026-10-15-1432/
 - **`manifest.json`** lists the films and is written last. A folder cut off mid-export has no manifest, and Import
   refuses it with `This folder is not a Spine Contour bundle.` Delete such a folder and export again. The whole export is
   also written under `<name> (incomplete)` and renamed to `<name>` only once the manifest is there, so a folder still
-  named `(incomplete)` is not a whole bundle and should not be copied or zipped.
+  named `(incomplete)` is not a whole bundle (do not copy or zip it), unless the export's message said the folder could
+  not be renamed but is complete. Such a folder holds `manifest.json`, which is written last; rename it to the name the
+  message gave before you copy it.
 
 Demo studies are never exported.
 
@@ -122,7 +124,9 @@ Find bar instead of the usual buttons (ruling P8):
 > [Import]  [Cancel]
 
 Each count shows only when it is above 0, in that order and joined with ` · `; ` (1 conflict)` (or `(N conflicts)`)
-shows only when there are conflicts, and the last sentence only when there are films to add. The four boxes start ticked
+shows only when there are conflicts, and the sentence `The films stay in this folder…` only when there are films to
+add. When films are missing from the bundle folder (below), the counts end with `N missing` and the prompt ends with one
+more sentence about them, after `The films stay in this folder…` when that shows. The four boxes start ticked
 and the fifth unticked, and `keep the newer` starts pressed (P21 pins these labels). Ticking a box or pressing a choice
 plans the import again over what was already read and redraws the counts; nothing is read again. A choice that leaves
 nothing to import shows the nothing-to-import sentence below in place of the counts, and Import stays disabled until a
@@ -197,7 +201,8 @@ keeps its own stored result. After the counts, when they apply:
   import`, `it could not be merged`, and `its own stored result could not be put back` (see "Limits" below).
 - `· 1 without the bundle's levels: e.dcm (outside the image)`: matched films that took none of the bundle's levels,
   because they fall outside the base image or because the bundle's annotation file is damaged (`its annotation file is
-  damaged`); every one is named, as the skips are. Such a film still takes the bundle's comment, mark and flags as the boxes say,
+  damaged`); every one is named, as the skips are, except that the skips under `missing from the bundle folder` name
+  five and then `, …`. Such a film still takes the bundle's comment, mark and flags as the boxes say,
   and is named whatever it ended as, `already in the library` included (the nothing-to-import toast names it too).
 - `· 2 without film (x.dcm, y.dcm)`: those studies came in without a film (see below).
 - `· 1 not added because the library changed (z.dcm); import the bundle again`: a film was added by another route while
