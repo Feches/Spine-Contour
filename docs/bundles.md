@@ -62,7 +62,8 @@ Demo studies are never exported.
 On the **Find** tab, beside Delete, the button reads **Export all**, or **Export N selected** when you have ticked rows.
 It follows the same rule as the CSV export (B6): the ticked rows that are visible, or every visible row when none is
 ticked, so the search box and the workspace and folder filters decide what goes in. Choose the folder to put the bundle
-in; cancelling does nothing. The button reads `Exporting…` until the toast. The bundle is written into
+in; cancelling does nothing. The button reads `Exporting…` until the toast, and closing the window meanwhile is
+refused with the toast `Wait for the export to finish.` (2026-12-17). The bundle is written into
 `<name> (incomplete)` and renamed to `<name>` when it is done. A leftover `(incomplete)` folder from an export that
 failed is never reused: the next export takes `<name>-2` and leaves it alone. When a synced or scanned parent folder
 (OneDrive, Google Drive, antivirus) holds the new folder, the rename is retried up to 5 times, 200 ms apart. If it
@@ -150,11 +151,13 @@ bundle written by a newer Spine Contour than the one importing it with `This bun
   one folder) stays `malformed`.
 
 The import button is disabled, like Export, while a run, a batch (Segment or Re-segment), an export or another import
-is in flight, and while studies are not being saved. While an import reads files it reads `Importing…`, and the bar's
-other actions wait for it (S25, S30): Segment and Re-segment among them. The prompt is withdrawn if the library changes
-before you answer (a run ending, a subject typed in the list, a film added) because its plan was made against the list
-as it was (S26); press **Import bundle…** again. If the library changed while the bundle was being read, a toast says so
-and no prompt appears (S29).
+is in flight, and while studies are not being saved. While an import reads files it reads `Importing…` (S30), and the
+bar's other actions wait for it (S25). Once the folder is chosen, Segment and Re-segment give way to a count (2026-12-17):
+`Reading the bundle…`, then `Reading 120 of 2300…` as the bundle is read. It stays at `Reading 2300 of 2300…` while this
+library's own films are compared, until the prompt or the toast replaces it. The prompt is withdrawn if the library
+changes before you answer (a run ending, a subject typed in the list, a film added) because its plan was made against
+the list as it was (S26); press **Import bundle…** again. If the library changed while the bundle was being read, a
+toast says so and no prompt appears (S29).
 
 **While the confirmed import runs** (P7, P19), the bar reads `Merging 3 of 12…` while it measures the merged films, then
 `Writing 3 of 12…` while it writes their annotation files. There is no Stop: the import runs to its one state change

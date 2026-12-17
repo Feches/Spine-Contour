@@ -25,7 +25,7 @@ import { getState, setState, subscribe } from '../store.js';
 import {
   selectFile, pathForFile, deletePrediction, deleteLabelRecord, persistenceDisabledReason, chooseFolder, exportBundle,
   readBundle, hashFilms, importBundle, readLabelRecord, predictionFacts, measure, backupPredictions,
-  settlePredictionBackups,
+  settlePredictionBackups, onBundleReadProgress,
 } from '../api.js';
 import { showToast } from '../components/toast.js';
 import { displayStatus, REVIEW_IMPORTING, WAIT_FOR_EXPORT } from '../data/status.js';
@@ -679,10 +679,13 @@ let importing = false;
 let pendingImport = null;
 let importButton = null;
 // (Plan 2026-12-12 Task 10; design section 3) The confirm's progress while it measures and writes the merged films,
-// `{ phase: 'measuring' | 'writing', done, total }`, else null. Only confirmImport sets it. (2026-12-15, import-speed
-// design A) Each step's count is painted in place on the bar (paintImportCount), never by a rebuild: update()'s key
-// holds only whether it is null, BEFORE bulkFlags (the key's last two slots are rewritten in place by position), so the
-// Find list is rebuilt when the count appears or goes, not at each step.
+// `{ phase: 'measuring' | 'writing', done, total }`, else null. (2026-12-15, import-speed design A) Each step's count is
+// painted in place on the bar (paintImportCount), never by a rebuild: update()'s key holds only whether it is null,
+// BEFORE bulkFlags (the key's last two slots are rewritten in place by position), so the Find list is rebuilt when the
+// count appears or goes, not at each step. (2026-12-17, bundle transfer safety; plan ruling PR1) importBundleFrom sets
+// it too, as `{ phase: 'reading', done, total }` while the bundle is read (`total` null until the first event), under
+// the same rule: set with the lock, painted in place, cleared with the lock. Only importBundleFrom and confirmImport set
+// it, and their locks never overlap.
 let importProgress = null;
 // (2026-10-19, header filters; spec section 3.2) The column whose header menu is open, or null: one menu at a time.
 // Module scope like confirmingId and listed in update()'s key with it. `menuShows` is what the open menu was last
@@ -1164,15 +1167,26 @@ function ifFocusDropped(selector) {
 // second call cannot start a second export. The api's rejection is a display-ready sentence, toasted as is. The
 // closing repaint hands focus back to the button only when the in-flight repaint dropped it to <body> (a disabled
 // button cannot hold it); a person who moved on to the search box meanwhile keeps their caret.
+// (2026-12-17, bundle transfer safety, spec section 2) While it runs, a beforeunload listener refuses to close the window
+// and toasts `Wait for the export to finish.`, as confirmImport's holdClose does for the import, so a close cannot cut
+// the bundle off half-way. It is added right after `exporting` is set, before the first await, and removed in the
+// finally.
 export async function exportBundleTo(parentDir) {
   const live = getState();
   if (exporting || barBlocked(live)) return;
   const rows = rowsToExport(findRows(live).visible.filter((study) => study.source === 'real'), live.paramSelected);
   if (rows.length === 0) return;
+  // Electron cancels a close whose beforeunload is cancelled (see confirmImport's holdClose).
+  const holdExportClose = (event) => {
+    event.preventDefault();
+    event.returnValue = false;
+    showToast(`${WAIT_FOR_EXPORT}.`); // `Wait for the export to finish.`
+  };
   // (2026-11-16, the final review, M6) The locks are set inside the try: a subscriber throwing on the first repaint
   // must not leave flags refused for the session, and only this finally releases them.
   try {
     exporting = true;
+    window.addEventListener('beforeunload', holdExportClose);
     setFlagsBusy('export'); // flag edits are refused while the export runs; the same finally releases it
     refreshTable('[data-find-key="export-bundle"]');
     // (2026-11-16, the final review, I1) The lock stops new flag changes; a flag update still walking its films (or a
@@ -1184,6 +1198,7 @@ export async function exportBundleTo(parentDir) {
   } catch (error) {
     showToast(error?.message || 'The export failed.');
   } finally {
+    window.removeEventListener('beforeunload', holdExportClose);
     exporting = false;
     setFlagsBusy(null);
     refreshTable(ifFocusDropped('[data-find-key="export-bundle"]'));
@@ -1307,12 +1322,23 @@ function unsavedIds(state, locals, keys, localHashes, { localRecords, localFacts
 // these rejects the whole import: a read that fails is damaged, or null, for that film alone. The prompt opens with
 // DEFAULT_IMPORT_OPTIONS. A run, a batch (Segment or Re-segment) or a bulk delete refuses the import (barBlocked), as
 // the button is disabled for them.
+// (2026-12-17, bundle transfer safety; plan ruling PR1, design call C7) From the lock on, the bar shows the read's count
+// (importProgress in its `reading` phase) in place of Segment and Re-segment: `Reading the bundle…` until the main
+// process's first bundle-read-progress event brings the total, then `Reading 120 of 2300…`, each event painted in place
+// (paintImportCount), never by a rebuild. The count is set before the flags lock, so that lock's one store notification
+// draws it; the finally clears it with `importing` before the lock is released, so that release's one notification
+// takes both away. The subscription is dropped the moment readBundle settles (and again in the finally), and an event is
+// painted only while readProgressApplies says the read's count is still up, so none can paint over the prompt or after
+// the toast. The count stays at the read's last event while the local films and records are read.
 export async function importBundleFrom(dir) {
   const state = getState();
   if (exporting || pendingImport || barBlocked(state)) return; // barBlocked holds `importing` (S25)
+  let stopReadCount = () => {};
   // (2026-11-16, the final review, M6) The locks are set inside the try, so only its finally can be the one to end them.
   try {
     importing = true;
+    // The read's count is set before the flags lock, so that lock's one store notification draws the bar with it (PR1).
+    importProgress = { phase: 'reading', done: 0, total: null };
     setFlagsBusy('import');
     confirmingSelected = null; confirmingRegion = null; confirmingResegment = null;
     confirmingId = null;
@@ -1320,7 +1346,14 @@ export async function importBundleFrom(dir) {
     // (2026-11-16, the final review, I1) Label-record writes in flight end before the local records are read for the
     // plan: a record read mid-write would be planned against a state about to change.
     await recordWritesSettled();
-    const bundle = await readBundle(dir);
+    // The callback takes one object, `{ done, total }`; the first event is `{ done: 0, total }` once the manifest
+    // validates, the last comes before readBundle's reply and none after it.
+    stopReadCount = onBundleReadProgress(({ done, total }) => {
+      if (!readProgressApplies(importProgress, importing)) return;
+      importProgress = { phase: 'reading', done, total };
+      paintImportCount();
+    });
+    const bundle = await readBundle(dir).finally(() => stopReadCount());
     const locals = state.studies.filter((study) => study.source === 'real');
     const keys = bundleKeys(bundle.entries);
     const localHashes = await readLocalHashes(locals, keys.names);
@@ -1347,7 +1380,11 @@ export async function importBundleFrom(dir) {
   } catch (error) {
     showToast(error?.message || 'The import failed.');
   } finally {
+    stopReadCount();
     importing = false;
+    // Before the lock's release, never after it: its one store notification takes the count and the lock away in one
+    // rebuild (PR1). Cleared after it, the count would rebuild the Find list a third time.
+    importProgress = null;
     setFlagsBusy(null);
     refreshTable(pendingImport ? '[data-find-key="import-cancel"]' : ifFocusDropped('[data-find-key="import-bundle"]'));
   }
@@ -1383,9 +1420,19 @@ const IMPORT_STOPPED = 'The import stopped part-way. Import the bundle again to 
 
 // (2026-12-15, import-speed design A) The import's count as the bar shows it: `Writing 3 of 10…` in the write pass,
 // `Merging 3 of 10…` otherwise. buildFilterBar's import-progress group and paintImportCount both use it, so the two
-// never disagree.
+// never disagree. (2026-12-17, bundle transfer safety) While importBundleFrom reads the bundle, `Reading 120 of 2300…`,
+// and `Reading the bundle…` until the first event brings the total.
 export function importCountText({ phase, done, total }) {
+  if (phase === 'reading') return typeof total === 'number' ? `Reading ${done} of ${total}…` : 'Reading the bundle…';
   return phase === 'writing' ? `Writing ${done} of ${total}…` : `Merging ${done} of ${total}…`;
+}
+
+// (2026-12-17, bundle transfer safety; plan ruling PR1) Whether a bundle-read-progress event may paint: only while an
+// import is in flight and the bar's count is still the read's. Once importBundleFrom has ended (its finally clears both)
+// or while confirmImport's count shows, an event is dropped. importBundleFrom also drops its subscription the moment the
+// read settles, so no event can paint over the prompt or after the toast.
+export function readProgressApplies(progress, importing) {
+  return importing === true && progress?.phase === 'reading';
 }
 
 // The import's count painted in place, with no rebuild. The node is looked up on every call and never kept, because any
@@ -2158,7 +2205,9 @@ export function render(state) {
     if (importProgress && !live.batch) {
       // (Plan 2026-12-12 Task 10; design section 3) The import's own count while it measures and writes the merged
       // films. No Stop: the import runs to its one state change (PB4), and the window refuses to close meanwhile.
-      // (2026-12-15) Each later step rewrites the text in place (paintImportCount).
+      // (2026-12-15) Each later step rewrites the text in place (paintImportCount). (2026-12-17, PR1) The same group
+      // shows importBundleFrom's read count, from its lock on, so Segment and Re-segment are not drawn while it reads.
+      // The read writes nothing, so it does not hold the window open.
       action = el('div', { class: 'studies-progress', 'data-find-key': 'import-progress' },
         el('span', { class: 'studies-progress-spinner', 'aria-hidden': 'true' }),
         el('span', { class: 'studies-progress-text' }, importCountText(importProgress)));

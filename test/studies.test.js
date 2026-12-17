@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  barOnlyChange, FIND_KEY_SLOTS, formatDate, importCountText, matchesQuery, newStudy, studyFromFile,
+  barOnlyChange, FIND_KEY_SLOTS, formatDate, importCountText, matchesQuery, newStudy, readProgressApplies,
+  studyFromFile,
 } from '../renderer/screens/studies.js';
 
 test('formatDate renders a short month/day/year', () => {
@@ -159,6 +160,18 @@ test('importCountText reads Merging and Writing counts', () => {
       assert.doesNotThrow(() => importCountText({ phase, done, total }));
     }
   }
+});
+
+// (2026-12-17, bundle transfer safety, Task 4; plan ruling PR1) The read count, and the screen's decision to paint it.
+test('importCountText reads the bundle read count, and the bundle before its total is known', () => {
+  assert.equal(importCountText({ phase: 'reading', done: 120, total: 2300 }), 'Reading 120 of 2300…');
+  assert.equal(importCountText({ phase: 'reading', done: 0, total: null }), 'Reading the bundle…');
+});
+test('a read count applies only while an import is reading', () => {
+  assert.equal(readProgressApplies({ phase: 'reading', done: 1, total: 6 }, true), true);
+  assert.equal(readProgressApplies({ phase: 'reading', done: 1, total: 6 }, false), false, 'the import has ended');
+  for (const phase of ['measuring', 'writing']) assert.equal(readProgressApplies({ phase, done: 1, total: 6 }, true), false, phase);
+  assert.equal(readProgressApplies(null, true), false, 'no count: the read is over');
 });
 
 // (2026-12-15, import-speed design B) The Find screen's gate key, named slot by slot, and the rule that lets a change

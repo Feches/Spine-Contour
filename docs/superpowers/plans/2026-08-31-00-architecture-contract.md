@@ -1983,7 +1983,12 @@ a placed add whose id the library took meanwhile and names it (S28), and applies
 files are on disk (PB4). While an import runs the screen's other add paths refuse with `Wait for the import to finish.`
 (S28). An action `placeImport` skipped is counted under skipped as `malformed`, named by its film, and is neither added
 nor updated (S38). A write failure stops at that study and the toast says so (PB5, S19). The record id is never shown in
-the import's toast (S31) or the export's (S37).
+the import's toast (S31) or the export's (S37). (2026-12-17) While `importBundleFrom` reads, the bar shows
+`Reading the bundle…`, then `Reading <done> of <total>…`, in place of Segment and Re-segment, from the lock on:
+`importProgress` is `{ phase: 'reading', done, total }`, set before the flags lock and cleared before its release, so
+neither adds a rebuild. Each `onBundleReadProgress` event is painted in place (`paintImportCount`), only while
+`readProgressApplies(importProgress, importing)`, and the subscription is dropped as soon as `readBundle` settles.
+`exportBundleTo` refuses `beforeunload` with `Wait for the export to finish.` while it runs.
 
 **Label record and store.** Unchanged: the record keeps its schema id and the study gains no field. An import is the
 second of the two paths the editor round's amendment allows to write `labelComment` (Save edits is the first); it sets
