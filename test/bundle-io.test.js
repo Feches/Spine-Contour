@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { Writable } from 'node:stream';
 import path from 'node:path';
 import os from 'node:os';
-import { BUNDLE_SCHEMA, FOLDER_MISSING, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport } from '../bundle-io.js';
+import { BUNDLE_SCHEMA, FOLDER_MISSING, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, throttledProgress, hashFiles, placeImport } from '../bundle-io.js';
 import { BUNDLE_SCHEMA as RENDERER_SCHEMA, FOLDER_MISSING as RENDERER_FOLDER_MISSING } from '../renderer/data/bundle.js';
 
 const dirs = [];
@@ -1276,4 +1276,51 @@ test('a listed study folder that is there but empty is still unreadable, not mis
   const { entries } = await readBundle(dir);
   assert.deepEqual(entries[1].problems, ['study.json unreadable', 'label record unreadable']);
   assert.ok(!entries[1].problems.includes('folder missing'));
+});
+
+test('readBundle reports (0, n), then each row read, and makes its last call before it resolves', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('b'), ...studyFiles('c') });
+  const calls = [];
+  let resolved = false;
+  const pending = readBundle(dir, { onProgress: (done, total) => calls.push({ done, total, late: resolved }) });
+  const result = await pending;
+  resolved = true;
+  assert.equal(result.entries.length, 3);
+  assert.deepEqual(calls.map(call => [call.done, call.total]), [[0, 3], [1, 3], [2, 3], [3, 3]]);
+  assert.ok(calls.every(call => !call.late));
+});
+
+test('a throwing onProgress does not stop the read', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('b'), ...studyFiles('c') });
+  const { entries } = await readBundle(dir, { onProgress: () => { throw new Error('boom'); } });
+  assert.equal(entries.length, 3);
+});
+
+test('readBundle with no options reads as before', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('b'), ...studyFiles('c') });
+  const { manifest, entries } = await readBundle(dir);
+  assert.equal(manifest.studies.length, 3);
+  assert.equal(entries.length, 3);
+});
+
+test('throttledProgress forwards the first and last calls and at most one per interval between them, with no timer', () => {
+  const realTimeout = globalThis.setTimeout;
+  const realInterval = globalThis.setInterval;
+  const timers = [];
+  globalThis.setTimeout = (...args) => { timers.push('setTimeout'); return realTimeout(...args); };
+  globalThis.setInterval = (...args) => { timers.push('setInterval'); return realInterval(...args); };
+  try {
+    let t = 0;
+    const sent = [];
+    const progress = throttledProgress((done, total) => sent.push([done, total]), 100, () => t);
+    for (const [at, done] of [[0, 0], [10, 1], [50, 2], [110, 3], [150, 4], [150, 10]]) {
+      t = at;
+      progress(done, 10);
+    }
+    assert.deepEqual(sent, [[0, 10], [3, 10], [10, 10]]);
+    assert.deepEqual(timers, []);
+  } finally {
+    globalThis.setTimeout = realTimeout;
+    globalThis.setInterval = realInterval;
+  }
 });

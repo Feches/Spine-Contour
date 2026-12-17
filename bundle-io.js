@@ -376,9 +376,10 @@ async function readEntry(root, row) {
  * `['unsafe path']`, everything else null or false. A row with a safe `dir` whose folder is not a directory is the same
  * shape with `problems` `['folder missing']`; an existing but empty folder is not missing (it fails on study.json). Sidecars are parsed, checked and reduced to `model`, calibrations parsed, checked and dropped, and
  * films only checked for: none of them reaches the result whole. Rejects when the folder is not a bundle, or was written by
- * a newer app.
+ * a newer app. `options.onProgress(done, total)` is called with `(0, total)` once the manifest validates, then with
+ * `(i + 1, total)` after each row; a throwing callback is ignored, and the last call comes before the result resolves.
  */
-async function readBundle(dir) {
+async function readBundle(dir, { onProgress } = {}) {
   if (typeof dir !== 'string' || dir === '') throw new Error(NOT_A_BUNDLE);
   const root = path.resolve(dir);
   let manifest = null;
@@ -388,9 +389,33 @@ async function readBundle(dir) {
     throw new Error(`This bundle was written by a newer Spine Contour (schema ${manifest.schema}). Update the app to import it.`);
   }
   if (!Array.isArray(manifest.studies)) throw new Error(NOT_A_BUNDLE);
+  const total = manifest.studies.length;
+  const report = done => {
+    if (typeof onProgress !== 'function') return;
+    try { onProgress(done, total); } catch (_error) { /* a progress callback never stops the read */ }
+  };
+  report(0);
   const entries = [];
-  for (const row of manifest.studies) entries.push(await readEntry(root, row));
+  for (const row of manifest.studies) {
+    entries.push(await readEntry(root, row));
+    report(entries.length);
+  }
   return { manifest, entries };
+}
+
+/**
+ * Wraps `send(done, total)` so it is forwarded on the first call (`done === 0`), the last (`done === total`) and at
+ * most once per `intervalMs` between them. It sets no timer, so nothing can be sent after the last call returns.
+ */
+function throttledProgress(send, intervalMs, now = () => Date.now()) {
+  let last = null;
+  return (done, total) => {
+    const at = now();
+    if (done === 0 || done === total || last === null || at - last >= intervalMs) {
+      last = at;
+      send(done, total);
+    }
+  };
 }
 
 // ── Hash ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -554,4 +579,4 @@ async function placeImport({ dir, actions, paths, saveCalibration } = {}) {
   return { placed, skipped, failed: null };
 }
 
-module.exports = { BUNDLE_SCHEMA, FOLDER_MISSING, WORKING_SUFFIX, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport };
+module.exports = { BUNDLE_SCHEMA, FOLDER_MISSING, WORKING_SUFFIX, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, throttledProgress, hashFiles, placeImport };

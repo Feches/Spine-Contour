@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld('spineContour', {
     ipcRenderer.on('prediction-progress', listener);
     return () => ipcRenderer.removeListener('prediction-progress', listener);
   },
+  onBundleReadProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('bundle-read-progress', listener);
+    return () => ipcRenderer.removeListener('bundle-read-progress', listener);
+  },
   measure: (geometry) => ipcRenderer.invoke('measure', geometry),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   saveCsv: (request) => ipcRenderer.invoke('save-csv', request),

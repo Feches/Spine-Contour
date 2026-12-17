@@ -6,7 +6,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { readStudyStore, writeStudyStore, readJsonOrNull, writeJsonAtomic, readJsonStatus, predictionFactsStatus, backupFile, settleBackup, settleLists } = require('./store-io.js');
-const { isStudyId, isLabelFileName, exportBundle, readBundle, hashFiles, placeImport } = require('./bundle-io.js');
+const { isStudyId, isLabelFileName, exportBundle, readBundle, throttledProgress, hashFiles, placeImport } = require('./bundle-io.js');
 const { scanFolder } = require('./scan-folder.js');
 const { postForm, normalizePerformance, normalizeProcessors, measureGeometry } = require('./backend-client.cjs');
 const { createCalibrationStore } = require('./calibration-io.js');
@@ -473,9 +473,12 @@ ipcMain.handle('export-bundle', async (_event, request) => {
 // manifest.json, each study.json and each label record are parsed and returned; sidecars and calibrations are parsed
 // to be checked and dropped (ruling S38), films only checked for, so the renderer never sees their bytes. A folder
 // that is not a bundle rejects with readBundle's own sentence.
-ipcMain.handle('read-bundle', async (_event, dir) => {
+ipcMain.handle('read-bundle', async (event, dir) => {
   if (typeof dir !== 'string' || dir.length === 0) throw new Error('The folder was not found.');
-  return readBundle(dir);
+  const onProgress = throttledProgress((done, total) => {
+    if (!event.sender.isDestroyed()) event.sender.send('bundle-read-progress', { done, total });
+  }, 100);
+  return readBundle(dir, { onProgress });
 });
 
 // The library's own films, hashed so an import can match a study by content (plan PB3). Each film is streamed, never

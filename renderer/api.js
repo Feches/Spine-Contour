@@ -64,6 +64,9 @@ export async function cancelPredict(requestId) { return invoke('cancelPredict', 
 export function onPredictionProgress(callback) {
   return getBridge()?.onPredictionProgress?.(callback) ?? (() => {});
 }
+export function onBundleReadProgress(callback) {
+  return getBridge()?.onBundleReadProgress?.(callback) ?? (() => {});
+}
 
 export async function measure(geometry) {
   return invoke('measure', geometry);
