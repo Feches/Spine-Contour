@@ -59,7 +59,7 @@ the read for no gain.
 ### 1. Export: working folder, then rename (`bundle-io.js`)
 
 - `exportBundle` picks the final name, `<name>`, then `<name>-2` … `<name>-1000`. It takes the first candidate for which
-  neither `<candidate>` nor `<candidate> (incomplete)` exists. It creates `<candidate> (incomplete)` with a
+  neither `<candidate>` nor `<candidate> (incomplete)` exists, as a file or a folder. It creates `<candidate> (incomplete)` with a
   non-recursive mkdir. EEXIST moves to the next candidate, and ENOENT/ENOTDIR reads as "The folder was not found.", as
   `createBundleFolder` does today.
 - Every study folder and the manifest are written into the working folder exactly as today, the manifest last.
@@ -106,12 +106,16 @@ first await and removed in the `finally`, mirroring the import's `holdClose`. It
   most one message every 100 ms, plus always the first and the last.
 - `preload.js` exposes `onBundleReadProgress(callback)`, returning an unsubscribe function, like
   `onPredictionProgress`. `renderer/api.js` wraps it.
-- `importBundleFrom` subscribes before `readBundle` and unsubscribes in its `finally`. The first event sets
-  `importProgress = { phase: 'reading', done, total }` and calls `refreshTable()`: the count appearing is a
-  null→non-null change, so the import-speed rule applies, a full rebuild. Each later event assigns it and calls
-  `paintImportCount()`. The `finally` sets `importProgress = null` before its closing `refreshTable`.
-- `importCountText` gains `reading`: `Reading ${done} of ${total}…`. The count stays at `total of total` while the
-  library's own reads and the plan run, until the prompt or toast replaces it.
+- (Amended 2026-12-17 after the plan check; call C7.) The count appears at the click, as `Reading the bundle…`. It
+  is set together with the import lock, so the import's first redraw draws it. Each event after that rewrites it in
+  place as `Reading ${done} of ${total}…`, with `paintImportCount()`. The first draft made the count appear on the
+  first event through a full `refreshTable()`. That redraw of the whole list costs 0.5–2 s in a 2300-film library,
+  which the faster import exists to avoid.
+- `importBundleFrom` subscribes before `readBundle` and unsubscribes once the read settles, and again in its
+  `finally`. The `finally` clears the count together with the lock, so one redraw removes both.
+- While the count shows, it takes the place of Segment and Re-segment in the bar, as the merge count already does.
+- The count stays at `total of total` while the library's own reads and the plan run, until the prompt or toast
+  replaces it.
 - The `Import bundle…` button still reads `Importing…` throughout.
 
 ## Calls I made (the owner may overrule any)
@@ -125,6 +129,8 @@ first await and removed in the `finally`, mirroring the import's `holdClose`. It
 - **C5. No count during the export itself,** and no change to its toast beyond the rename case.
 - **C6. The count stays at `N of N` while this library's films are compared.** That phase is usually short. It is long
   only when local films need hashing.
+- **C7. The count shows `Reading the bundle…` from the click, in place of Segment and Re-segment** (amended after the
+  plan check). It appears with the import lock rather than on the first event, which saves a full redraw of the list.
 
 ## Constraints
 

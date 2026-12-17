@@ -31,7 +31,8 @@ import: plan `docs/superpowers/plans/2026-12-15-import-speed.md`, spec `docs/sup
 - What an export writes inside the bundle and what an import places or merges do not change. The faster import's
   outputs stay byte-identical to 1.10.0's (the import-speed gate).
 - The faster import's rebuild counts hold. Opening the prompt replaces `.studies-table` exactly 2 times (smoke f3).
-  The confirm replaces it exactly 3 times (f7).
+  The confirm replaces it exactly 3 times (f7). Every smoke suite keeps its import-speed ledger count.
+  `smoke-resegment.mjs` stays at 35/35 once its check 9 is rewritten for C7 (Task 5).
 - The working-folder suffix is exactly ` (incomplete)` (a space, then the parentheses).
 - Each exact string below is copied verbatim from the spec. `…` is U+2026, `·` is U+00B7.
   - The rename-failed clause: `the folder could not be renamed, but it is complete: rename it to <final name> before you copy it`
@@ -59,23 +60,40 @@ import: plan `docs/superpowers/plans/2026-12-15-import-speed.md`, spec `docs/sup
    `Nothing to import: missing from the bundle folder: ` then 5 names and `, …`. Task 2 pins it.
 5. **A progress event arriving after the read has ended** would paint a stale count over the prompt or after the
    toast. Expected: never. `readBundle` makes its last call before it resolves, the throttle sets no timer, and the
-   screen ignores events once the read is over. Task 3 pins the order, and Task 4 pins the guard.
+   screen ignores events once the read is over.
+   - Task 3 pins the call order and the no-timer rule.
+   - Task 4 pins the screen's decision as the pure helper `readProgressApplies`.
+   - No suite can deliver a late event: the smoke reaches only the renderer.
+   - While the prompt is up, the bar draws no count to observe.
+   - So the unsubscribe when the read settles is checked in review.
 
 ## Planning rulings
 
 - **PR1. The read count appears with the import lock.** `importBundleFrom` sets
   `importProgress = { phase: 'reading', done: 0, total: null }` before `setFlagsBusy('import')`. The start's one
-  rebuild therefore draws `Reading the bundle…`, and every event after it paints in place. Showing the count later
-  would add a rebuild and break f3's count of 2. The prompt's own repaint stays bar-only, because the
-  `importProgress !== null` slot does not change. The finally sets `importProgress = null` with `importing = false`,
-  so both go in one rebuild. The prompt takes the bar's place while it waits (`buildFilterBar` checks
-  `pendingImport` first), so a count left non-null under it never shows.
+  rebuild therefore draws `Reading the bundle…`, and every event after it paints in place. This is design call C7,
+  amended into the design after the plan check. The first draft showed the count on the first event through a full
+  rebuild, which would make f3 read 3.
+  - The prompt's own repaint stays bar-only, because the `importProgress !== null` slot does not change.
+  - The finally sets `importProgress = null` right after `importing = false` and before `setFlagsBusy(null)`, as
+    `confirmImport`'s finally does. `setFlagsBusy(null)`'s one store notification then takes both changes in one
+    rebuild. Setting it after `setFlagsBusy(null)` would add a third rebuild.
+  - The prompt takes the bar's place while it waits (`buildFilterBar` checks `pendingImport` first), so a count left
+    non-null under it never shows.
+  - While the count shows, Segment and Re-segment are not drawn (`buildFilterBar`'s `importProgress && !live.batch`
+    branch), as during the merge. `smoke-resegment.mjs` check 9 reads the Re-segment button during an import, so
+    Task 5 rewrites it.
 - **PR2. The throttle is a pure helper in `bundle-io.js`** (`throttledProgress`), tested with a fake clock. It never
   sets a timer, so no event can follow `readBundle`'s reply. `main.js` only wires it to `event.sender.send`.
 - **PR3. The problem string `folder missing` is exported from both `bundle-io.js` and `renderer/data/bundle.js` as
   `FOLDER_MISSING`.** A test asserts they are equal, as `BUNDLE_SCHEMA` already is.
 - **PR4. Smoke phase g is a fresh profile with six fixtures.** It reuses phase f's helpers (`writeFilm`,
   `injectSegmented`, `exportAll`, `importFrom`, `confirm`, `watchTables`, `watchProgress`, `removeStudiesById`).
+- **PR5. The free-name test at the rename is "taken by anything".** A candidate is passed over when `<c>` exists as a
+  file or a folder (`stat` succeeds; never a directory test), or when `<c> (incomplete)` exists and is not this
+  export's own working folder. On Windows a folder renamed onto an existing file succeeds and deletes that file. On
+  macOS a folder renamed onto an existing empty folder replaces it. The pre-check is the only guard against both
+  (measured on this machine, 2026-12-17).
 
 ---
 
@@ -123,12 +141,21 @@ test('a final name that appears during the export is passed over at the rename',
   // rename wrapper: on its first call, mkdir its target with a file in it, then call the real rename (which fails
   // EEXIST, ENOTEMPTY or EPERM with the target present) → path parent/'bundle-2', renamed true; the planted folder untouched.
 });
+test('a file that takes the final name during the export is passed over and kept (PR5)', async () => {
+  // bundleIoWith({ fsp: { mkdir: real => async (target, options) => { const made = await real(target, options);
+  //   if (path.basename(target) === 'bundle (incomplete)') await writeFile(path.join(path.dirname(target), 'bundle'), "someone else's");
+  //   return made; } } })
+  // → path parent/'bundle-2', renamed true, and readFile(parent/'bundle', 'utf8') === "someone else's".
+  // A directory test in place of "taken by anything" fails this: on Windows the rename deletes the file.
+});
 ```
 
 Update the existing tests that read a failed export's leftovers (`the manifest is written last…`, the S39 write-failure
 tests): what a failed export leaves is now `bundle (incomplete)`, not `bundle`. For example,
-`readdir(fx.parent)` deep-equals `['bundle (incomplete)']`. The test `a name that is taken in the parent gets -2, -3…`
-must pass unchanged.
+`readdir(fx.parent)` deep-equals `['bundle (incomplete)']`. The first exportBundle test
+(`exportBundle writes study.json, copies the sidecar…`) compares the whole result at line 109. It now expects
+`{ path: path.join(fx.parent, 'bundle'), written: 1, filmsMissing: [], notRead: [], renamed: true, finalName: 'bundle' }`.
+The test `a name that is taken in the parent gets -2, -3…` must pass unchanged.
 
 - [ ] **Step 2: Write the failing test in `test/bundle.test.js`**
 
@@ -150,20 +177,29 @@ Expected: the new tests FAIL. The leftover-name assertions fail, because the fol
 
 - [ ] **Step 4: Implement in `bundle-io.js`**
 
+- A name is **taken** when `stat` succeeds on it: a file or a folder, never a directory test (PR5). Add
+  `pathExists = target => stat(target).then(() => true, () => false)`.
 - `createWorkingFolder(parent, name) → Promise<{ working: string, attempt: number }>` replaces
-  `createBundleFolder`. Candidate `attempt` is `name` for attempt 1, else `${name}-${attempt}`, for 1..1000. Skip a
-  candidate whose final folder exists (`stat` succeeds). Otherwise `mkdir(<candidate> + WORKING_SUFFIX)`, not
-  recursive. EEXIST moves to the next candidate. ENOENT and ENOTDIR throw `The folder was not found.`, and anything
-  else throws `The bundle folder could not be created.`, exactly as today.
-- `finishBundleFolder(parent, name, working, attempt) → Promise<{ path, renamed, finalName }>`.
-  1. Start at `attempt`. Skip a candidate whose final folder exists. Then `rename(working, <candidate>)`.
-  2. EEXIST, ENOTEMPTY, or EPERM/EACCES/EBUSY with the target now present: move to the next candidate.
-  3. EPERM, EACCES or EBUSY with no target present: wait 200 ms and retry the same candidate, up to 5 retries.
-  4. When the retries run out, or on any other error, resolve `{ path: working, renamed: false, finalName: <candidate> }`.
-  It never rejects. The module constants are `RENAME_RETRIES = 5` and `RENAME_WAIT_MS = 200`.
+  `createBundleFolder`, its only caller being `exportBundle`.
+  - Candidate `attempt` is `name` for attempt 1, else `${name}-${attempt}`, for 1..1000.
+  - Skip a candidate whose final name is taken. Otherwise `mkdir(<candidate> + WORKING_SUFFIX)`, not recursive.
+  - EEXIST moves to the next candidate.
+  - ENOENT and ENOTDIR throw `The folder was not found.`. Anything else, or running past 1000, throws
+    `The bundle folder could not be created.`, exactly as today.
+- `finishBundleFolder(parent, name, working, attempt) → Promise<{ path, renamed, finalName }>`. It never rejects.
+  The module constants are `RENAME_RETRIES = 5` and `RENAME_WAIT_MS = 200`.
+  1. Start at `attempt`. Pass over a candidate whose final name is taken, or whose `<candidate> (incomplete)` is
+     taken and is not `working` itself. Then `rename(working, <candidate>)`.
+  2. EEXIST, ENOTEMPTY, or EPERM/EACCES/EBUSY with the target now taken: move to the next candidate, with a fresh
+     retry budget.
+  3. EPERM, EACCES or EBUSY with the target not taken: wait `RENAME_WAIT_MS` and retry the same candidate. The
+     budget is `RENAME_RETRIES` per candidate, so at most 6 calls on one candidate, and no wait follows the last one.
+  4. When the retries run out, or on any other error, resolve `{ path: working, renamed: false, finalName: <this candidate> }`.
+  5. When every candidate up to 1000 is passed over, resolve
+     `{ path: working, renamed: false, finalName: <the candidate for the starting attempt> }`.
 - `exportBundle` writes everything into `working`, the manifest last as today, then returns
-  `{ ...finishBundleFolder(...), written, filmsMissing, notRead }`. A failure before the manifest rejects as today
-  and leaves the working folder.
+  `{ ...(await finishBundleFolder(parent, name, working, attempt)), written: studies.length, filmsMissing, notRead }`.
+  A failure before the manifest rejects as today and leaves the working folder.
 
 - [ ] **Step 5: Implement `exportMessage` in `renderer/data/bundle.js`, then update `docs/bundles.md`**
 
@@ -197,8 +233,11 @@ git commit -m "feat: an export is written under a working name and renamed when 
 
 **Interfaces:**
 - Produces:
-  - `readBundle` entries for a safe `dir` whose folder is not a directory: `problems: ['folder missing']`,
-    `study: null`, `record: null`, `has` all false, `filmPath: null`, `model: null`.
+  - `readBundle`'s entry for a safe `dir` whose folder is not a directory has the same eight keys as the
+    unsafe-path entry:
+    `{ dir: row.dir, manifest: row, study: null, record: null, has: { prediction: false, calibration: false, film: false }, filmPath: null, model: null, problems: ['folder missing'] }`.
+    `manifest` is what lets `skipName` name the film by the row's `file_name`; without it the toast names it by
+    its place in the manifest.
   - `FOLDER_MISSING = 'folder missing'` (both modules).
   - The skip reason `missing from the bundle folder`, listed after `malformed` in `SKIP_REASONS`.
 
@@ -207,8 +246,10 @@ git commit -m "feat: an export is written under a working name and renamed when 
 ```js
 test('FOLDER_MISSING matches renderer/data/bundle.js', () => { /* bundle-io's === the renderer's, === 'folder missing' */ });
 test('readBundle marks a listed study folder that is not there as "folder missing" and reads nothing of it', async () => {
-  // export three entries, rm the second study folder → entries[1].problems deep-equals ['folder missing'],
-  // study/record null, has all false; entries[0] and [2] read as before.
+  // export three entries, rm the second study folder → entries[1].problems deep-equals ['folder missing'];
+  // entries[1].dir is that folder's name; entries[1].manifest deep-equals manifest.studies[1];
+  // study, record, filmPath and model null; has all false; Object.keys(entries[1]).sort() equals the eight keys;
+  // entries[0] and [2] read as before.
 });
 test('a listed study folder that is there but empty is still unreadable, not missing (spec C3)', async () => {
   // rm the folder's contents only → problems deep-equals ['study.json unreadable'].
@@ -265,8 +306,13 @@ Expected: the new tests FAIL.
 - `renderer/data/bundle.js`:
   - In `decide`, a null study whose `entry.problems` includes `FOLDER_MISSING` returns `{ skip: MISSING }`. Every
     other null study stays `MALFORMED`.
-  - `importPromptText`: `to skip` counts the skips whose reason is not `MISSING`. The `<n> missing` clause comes
-    after it. The missing sentence comes after the films-stay sentence.
+  - `importPromptText`:
+    - `const missing = Array.isArray(plan.skip) ? plan.skip.filter((s) => s?.reason === MISSING).length : 0;`
+      and `const skipping = count(plan.skip) - missing;`.
+    - Emit `${skipping} to skip` when `skipping > 0`, then `${missing} missing` when `missing > 0`.
+    - Never filter on `reason !== MISSING`. Existing tests pass sparse skips (`Array(3)`) and bare numbers
+      (`[1, 2, 3]`): a filter skips the holes and drops their `3 to skip`.
+    - The missing sentence comes after the films-stay sentence.
   - `skipSummary`: the `MISSING` group lists 5 names, then `, …` when there are more.
 
 - [ ] **Step 5: Update `docs/bundles.md`**
@@ -309,6 +355,8 @@ git commit -m "feat: films missing from a bundle folder are named as missing, no
     sets no timer.
   - The IPC channel `bundle-read-progress`, carrying `{ done, total }`.
   - `window.spineContour.onBundleReadProgress(callback) → unsubscribe`, and `api.onBundleReadProgress(callback) → unsubscribe` (a no-op unsubscribe when there is no bridge).
+    The callback receives ONE object, `{ done, total }`, as `onPredictionProgress`'s does. `onProgress` and
+    `throttledProgress`'s `send` take two arguments; the renderer's callback does not.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -322,6 +370,9 @@ test('readBundle with no options reads as before', async () => { /* readBundle(d
 test('throttledProgress forwards the first and last calls and at most one per interval between them, with no timer', () => {
   // fake clock t; send records; calls at t=0 (0,10), t=10 (1,10), t=50 (2,10), t=110 (3,10), t=150 (4,10), t=150 (10,10)
   // → forwarded [[0,10],[3,10],[10,10]] with intervalMs 100.
+  // globalThis.setTimeout and globalThis.setInterval are replaced by recording stubs for the calls and restored in a
+  // finally; neither was called. (A throttle with a trailing timer forwards the same list, so the list alone does not
+  // pin PR2.)
 });
 ```
 
@@ -356,7 +407,8 @@ git commit -m "feat: reading a bundle reports its progress to the window" -- bun
 ### Task 4: The Studies screen shows the read count and refuses to close during an export
 
 **Files:**
-- Modify: `renderer/screens/studies.js` (`importCountText`, `importBundleFrom`, `exportBundleTo`)
+- Modify: `renderer/screens/studies.js` (`importCountText`, a new export `readProgressApplies`, `importBundleFrom`, `exportBundleTo`)
+- Modify: `docs/bundles.md` ("Exporting": the window refuses to close; "Importing": the read count in place of Segment and Re-segment)
 - Test: `test/studies.test.js`
 
 **Interfaces:**
@@ -365,13 +417,21 @@ git commit -m "feat: reading a bundle reports its progress to the window" -- bun
   - `importCountText({ phase: 'reading', done, total })` → `Reading ${done} of ${total}…`, or `Reading the bundle…`
     when `total` is not a number.
   - The `reading` phase of `importProgress`.
+  - `readProgressApplies(progress, importing) → boolean`: true only when `importing` is true and
+    `progress?.phase === 'reading'`.
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing tests**
 
 ```js
 test('importCountText reads the bundle read count, and the bundle before its total is known', () => {
   assert.equal(importCountText({ phase: 'reading', done: 120, total: 2300 }), 'Reading 120 of 2300…');
   assert.equal(importCountText({ phase: 'reading', done: 0, total: null }), 'Reading the bundle…');
+});
+test('a read count applies only while an import is reading', () => {
+  assert.equal(readProgressApplies({ phase: 'reading', done: 1, total: 6 }, true), true);
+  assert.equal(readProgressApplies({ phase: 'reading', done: 1, total: 6 }, false), false, 'the import has ended');
+  for (const phase of ['measuring', 'writing']) assert.equal(readProgressApplies({ phase, done: 1, total: 6 }, true), false, phase);
+  assert.equal(readProgressApplies(null, true), false, 'no count: the read is over');
 });
 ```
 
@@ -388,11 +448,11 @@ Expected: FAIL.
 - `importBundleFrom` (PR1):
   - In the try, set `importProgress = { phase: 'reading', done: 0, total: null }` after `importing = true` and before
     `setFlagsBusy('import')`.
-  - Before `readBundle`, subscribe with `onBundleReadProgress`. The handler returns at once unless
-    `importProgress?.phase === 'reading'` and `importing`. Otherwise it sets
-    `importProgress = { phase: 'reading', done, total }` and calls `paintImportCount()`.
+  - Before `readBundle`, subscribe with `onBundleReadProgress(({ done, total }) => { if (!readProgressApplies(importProgress, importing)) return; importProgress = { phase: 'reading', done, total }; paintImportCount(); })`.
+    The callback takes one object, not two arguments (Task 3).
   - Unsubscribe as soon as `readBundle` settles, and again in the finally (unsubscribing twice is harmless).
-  - In the finally, set `importProgress = null` before its `refreshTable(...)`.
+  - In the finally, set `importProgress = null` right after `importing = false` and before `setFlagsBusy(null)`, as
+    `confirmImport`'s finally does. Never after `setFlagsBusy(null)`: that adds a third rebuild (PR1).
   - Extend the function's doc comment and the import-speed rule comment next to `importProgress` to name the
     `reading` phase.
 - `exportBundleTo`:
@@ -400,6 +460,8 @@ Expected: FAIL.
     `showToast('Wait for the export to finish.')`.
   - Add it with `window.addEventListener('beforeunload', …)` right after `exporting = true`, before the first await.
     Remove it in the finally.
+- `docs/bundles.md`: closing the window during an export is refused with `Wait for the export to finish.`. While a
+  bundle is read, the bar shows `Reading the bundle…`, then `Reading N of M…`, in place of Segment and Re-segment.
 
 - [ ] **Step 4: Run the tests and confirm they pass**
 
@@ -409,8 +471,8 @@ Expected: every test passes. The DOM behaviour is checked in Task 5.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add -- renderer/screens/studies.js test/studies.test.js
-git commit -m "feat: the bar counts a bundle as it is read, and an export holds the window open" -- renderer/screens/studies.js test/studies.test.js
+git add -- renderer/screens/studies.js docs/bundles.md test/studies.test.js
+git commit -m "feat: the bar counts a bundle as it is read, and an export holds the window open" -- renderer/screens/studies.js docs/bundles.md test/studies.test.js
 ```
 
 ---
@@ -419,7 +481,8 @@ git commit -m "feat: the bar counts a bundle as it is read, and an export holds 
 
 **Files:**
 - Modify: `tools/smoke/smoke-bundle.mjs` (phase `g`, its cleanup, its constants, the header comment)
-- Modify: `tools/smoke/README.md` ("Running the bundle suite": phase g and its run lines)
+- Modify: `tools/smoke/smoke-resegment.mjs` (check 9 and its header line, for C7)
+- Modify: `tools/smoke/README.md` ("Running the bundle suite": phase g, its run lines, and that phase g gives out ids)
 
 **Interfaces:**
 - Consumes: Tasks 1–4.
@@ -438,13 +501,18 @@ It runs on a fresh profile G with the ids `G_IDS = SP-9440…SP-9445`, the films
   - One evaluate, shaped as d3 is: call `m.exportBundleTo(OUT_G)`, dispatch a cancelable `beforeunload`, record
     `defaultPrevented` and the store's toast, await the call, then dispatch again.
   - Expect `prevented === true` and the toast `Wait for the export to finish.`.
-  - Expect the final toast to match `exportedToast(OUT_G, 6)` with a `-2` folder, and the second dispatch to be
-    not prevented.
+  - Expect the final toast to match `exportedToast(OUT_G, 6)` and to name a folder different from g1's. Both folders
+    hold a `manifest.json` listing the 6 films, `readdir(OUT_G)` holds no name ending ` (incomplete)`, and the
+    second dispatch is not prevented.
+  - Do not require `-2`. The base name carries the clock minute, so g2 takes `-2` only when it falls in g1's minute.
 - **g3. The cut bundle.**
   - Copy g1's bundle to `OUT_G/cut`, then delete the study folders of the 2nd and 5th manifest rows.
   - Remove the six studies from the library with `removeStudiesById`.
-  - With `watchTables()` and `watchProgress()` running, `importFrom(cut)`. The prompt reads
-    `Import from cut: 4 to add · 2 missing.` followed by `KEEP_FOLDER` and the two-film sentence.
+  - In this order, as f3 does: `await findTab()`, then `watchTables()`, `watchProgress()` and `clearToasts()`, then
+    `m.importBundleFrom(cut)` through `viaScreen`. Read the prompt with `text(PROMPT_TEXT)`, the rebuilds with
+    `tablesAdded()` and the counts from `window.__bundle.progress`. Do not call `importFrom` while the observers
+    run: its `findTab()` sets a new `paramSelected` array and adds a rebuild.
+  - The prompt reads `Import from cut: 4 to add · 2 missing.` followed by `KEEP_FOLDER` and the two-film sentence.
   - `.studies-table` was replaced exactly 2 times.
   - The recorded counts start with `Reading the bundle…` and include `Reading 6 of 6…`.
   - Extend the `promptText` helper with a `missing` count and the sentence. Its other callers keep their output.
@@ -453,8 +521,22 @@ It runs on a fresh profile G with the ids `G_IDS = SP-9440…SP-9445`, the films
     manifest order.
   - The library holds the four films.
 
-Cleanup `g`: the phase's studies, their sidecars and records, both folders. Add `g` to the phase list, the
-dispatcher and the header comment.
+Cleanup `g`:
+- The six `G_IDS` (if still present), and the four studies g4 added. Those get their ids from `nextId` (SP-1000 to
+  SP-1003 on a fresh profile), not from `G_IDS`, so find them by phase g's film file names, as phase c finds B's
+  imports.
+- Their sidecars and records, and both folders.
+- Add `g` to the phase list and the dispatcher.
+- Update the header comment, which says phases d, e and f give out no id: phase g gives out ids through `nextId`.
+
+Rewrite `smoke-resegment.mjs` check 9 for C7. While an import reads, the bar draws the read count in place of
+Segment and Re-segment, so the button is absent rather than disabled. Keep the same evaluate and assert:
+- During the read: no `[data-find-key="resegment"]`, `[data-find-key="import-progress"] .studies-progress-text` reads
+  `Reading the bundle…`, `flagsBusy` is `'import'`, and no Re-segment prompt is open. The forced click is skipped
+  when there is no button.
+- Once the import ends: the button is back and enabled, with no prompt, as today.
+- Reword check 9's two names and the header line ("9 the Re-segment button refused while a bundle import runs") to
+  match. The suite stays at 35/35.
 
 - [ ] **Step 2: Run phase g on a fresh scratch profile**
 
@@ -466,15 +548,15 @@ Expected: `N/N checks passed (phase g)`.
 
 - [ ] **Step 3: Run every suite the import-speed plan's Task 5 ran**
 
-That is bundle phases a–f in the README's order, then each suite that plan lists. Expected: each count equals the
+That is bundle phases a–f in the README's order, then each suite that plan lists, `smoke-resegment.mjs` among them. Expected: each count equals the
 import-speed ledger's count, or is higher where this plan added checks. Record each count in the Ledger. A suite
 that fails the same way on 1.10.0 is recorded as such, with its evidence.
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add -- tools/smoke/smoke-bundle.mjs tools/smoke/README.md
-git commit -m "test: smoke phase g for bundle transfer safety" -- tools/smoke/smoke-bundle.mjs tools/smoke/README.md
+git add -- tools/smoke/smoke-bundle.mjs tools/smoke/smoke-resegment.mjs tools/smoke/README.md
+git commit -m "test: smoke phase g for bundle transfer safety" -- tools/smoke/smoke-bundle.mjs tools/smoke/smoke-resegment.mjs tools/smoke/README.md
 ```
 
 ---
@@ -505,8 +587,33 @@ names.
 ### Task 7: The owner's test, then the release
 
 This folds into the import-speed plan's Task 7. The owner tests the faster import and these four changes together.
+Their test includes C7: while a bundle is read, the bar shows `Reading the bundle…`, then `Reading N of M…`, in
+place of Segment and Re-segment.
 The 1.10.1 release notes and CHANGELOG describe both. Push, PR and release only on the owner's say-so.
 
 ---
 
 ## Ledger
+
+- 2026-12-17, plan check round 1 (workflow `wf_6fa9feb0-a1e`). Four reviewers looked at it from four angles: the
+  design, the code, a builder reading it cold, and experiments on this machine. One skeptic per reviewer then tried to
+  refute each finding.
+  - They found 36 findings and refuted none. The findings come down to 12 fixes, all applied:
+    1. C7 was added to the design: the read count shows from the click, and `smoke-resegment.mjs` check 9 is
+       rewritten for it.
+    2. The finally clears `importProgress` before `setFlagsBusy(null)`.
+    3. g3's observers start after `findTab()`.
+    4. The prompt's missing count is the length minus the missing skips.
+    5. The missing entry's eight keys, `dir` and `manifest` among them.
+    6. The first export test's whole-result `deepEqual`.
+    7. `await` on `finishBundleFolder`, and `written: studies.length`.
+    8. A taken name is a file or a folder, with a test for a file (PR5). The retry budget is per candidate, and the
+       result past 1000 is defined.
+    9. g2 no longer requires `-2`.
+    10. The no-timer throttle test, and the pure guard `readProgressApplies`.
+    11. The callback takes one `{ done, total }` object.
+    12. Cleanup g finds the `nextId` adds.
+  - Measured on this machine (Node 24.15): renaming a folder onto an existing folder gives EPERM with the target
+    present. A file held open inside the source gives EPERM with the target absent. Renaming a folder onto a file
+    succeeds and deletes the file. An export's own files are all closed when `exportBundle` resolves: 40 of 40
+    renames right after an export succeeded first time.
