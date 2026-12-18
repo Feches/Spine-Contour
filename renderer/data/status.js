@@ -15,7 +15,7 @@
 
 import { piResidual, RESIDUAL_LIMIT } from './measurements.js';
 import { studyRegion } from './cervical.js';
-import { isQueued } from './batch.js';
+import { isQueued } from './queue.js';
 import { isHandPlaced, isHandEmpty } from './predictions.js';
 import { rowName } from './levels.js';
 
@@ -131,7 +131,8 @@ export function reviewReasons(study) {
 
 // First match wins (port spec 3). A failure outranks measurements and the review mark (1.0.13's
 // rule); no result and no failure is Unsegmented, never Processing. (2026-10-15, annotation editor round 2,
-// section 4.1) The order is fail, unseg, ok, hand, rev, seg: a marked hand-placed film reads Reviewed, and a real
+// section 4.1) The order is fail, unseg, ok, hand, rev, seg, after one earlier match (issue #81): a real film saved
+// from the level editor with nothing placed reads hand, ahead of its failure. A marked hand-placed film reads Reviewed, and a real
 // study with no model run reads Hand-placed. The real-study guard is load-bearing: a demo has neither model
 // field (no prediction id, no qc.models) and must keep reading Segmented.
 /** @returns {'fail'|'unseg'|'ok'|'hand'|'rev'|'seg'} */

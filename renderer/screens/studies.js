@@ -43,7 +43,7 @@ import {
 import {
   CHANGED_DURING_IMPORT, stillPlanned, actionsToPlace, settleRequest, lostAdds, measureMerges, writeMerges,
 } from '../data/import-merge.js';
-import { hasStoredImage } from '../data/predictions.js';
+import { hasStoredImage, isHandEmpty } from '../data/predictions.js';
 import { appVersion } from '../data/label-record.js';
 import {
   planBatch, progressText, WAIT_FOR_BATCH, WAIT_FOR_RUN, planResegment, resegmentPromptText, COUNTING_TEXT, isQueued,
@@ -1045,7 +1045,7 @@ function askToResegment(ids) {
 // it.
 async function countResegment(ids, token) {
   const ours = () => confirmingResegment !== null && confirmingResegment.token === token;
-  const counts = { total: ids.length, handFilms: 0, unsaved: 0, damaged: 0 };
+  const counts = { total: ids.length, handFilms: 0, unsaved: 0, damaged: 0, handEmpty: 0 };
   for (const id of ids) {
     if (!ours()) return;
     const study = getState().studies.find((item) => item.id === id);
@@ -1083,6 +1083,8 @@ async function countResegment(ids, token) {
     }
     const shown = record ? handShown({ hand: handLevels(record), region: studyRegion(film), carrier: film }) : [];
     if (shown.length > 0) counts.handFilms += 1;
+    // (Issue #81; review of 6e14d9d) A film saved with nothing placed shows no hand level: the prompt names it apart.
+    else if (isHandEmpty(film)) counts.handEmpty += 1;
   }
   if (!ours() || confirmingResegment.phase !== 'counting') return;
   confirmingResegment = { ...confirmingResegment, phase: 'ready', counts };

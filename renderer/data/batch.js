@@ -12,10 +12,12 @@ import { regionRunReason } from './cervical.js';
 import { selectedVisible, isSegmented } from './parameters.js';
 import { studyName } from './labels.js';
 import { inferenceView, unsupportedViewReason } from './inference-view.js';
-// (Plan 2026-12-12 Task 6) levels.js imports neither this module nor data/status.js. data/status.js is never imported
-// here: it imports isQueued from this module, and the import would form a cycle.
+// (Plan 2026-12-12 Task 6) levels.js imports neither this module nor data/status.js. (2026-12-18) data/status.js reads
+// isQueued from data/queue.js, not from here, so this module may read data/status.js without forming a cycle.
 import { rowName } from './levels.js';
-import { isHandEmpty } from './predictions.js';
+import { isHandEmpty, isHandPlaced } from './predictions.js';
+import { isReviewed } from './status.js';
+import { isQueued } from './queue.js';
 
 // The toast's naming rule, as data/pairing.js applies it: up to five names, then an ellipsis.
 const NAME_CAP = 5;
@@ -28,25 +30,42 @@ export const WAIT_FOR_BATCH = 'Wait for the batch to finish';
 export const UNSAVED_BATCH = 'Studies are not being saved this session; batch results will be lost when the app closes.';
 // (HW21) What the Re-segment prompt says while it reads the ticked films' annotation files.
 export const COUNTING_TEXT = 'Counting hand-edited films\u2026';
+// (Issue #81) Why a Segment batch's turn leaves a queued film alone that was saved with nothing placed meanwhile.
+const HAND_EMPTY_REASON = 'saved with nothing placed';
+
+// Whether the segment button runs a real film: no result, or a failed attempt, unless a person saved it with nothing
+// placed (issue #81). These are exactly the films that read Unsegmented or Failed (data/status.js deriveStatus).
+function needsSegmenting(study) {
+  return (!isSegmented(study) || Boolean(study.processingError)) && !isHandEmpty(study);
+}
+
+// Whether a real film the segment button leaves alone reads Hand-placed on its row (data/status.js deriveStatus, whose
+// first match among such films is this): saved with nothing placed, or placed by hand and not marked reviewed. A marked
+// one reads Reviewed. test/batch.test.js pins the two together over every kind of film.
+function readsHandPlaced(study) {
+  return isHandEmpty(study) || (isHandPlaced(study) && !isReviewed(study));
+}
 
 // What the segment button runs and says (spec 7.3). `visible` is the Find tab's rows after the
 // search and the two filters, in table order; `selected` is state.paramSelected; `running` is
 // state.running. Real, visible rows without results or with a failed attempt can be run; "ticked" means ticked AND
 // visible (HANDOFF decision 38). A single run in flight disables the button whatever the rows say. (Issue #81, the
 // owner's report of 2026-12-18) A Hand-placed film saved with nothing placed is never run, ticked or not, even while
-// it still carries the failure it was opened with: a person decided it has nothing to segment. The note counts those
-// films apart from the segmented ones, and Re-segment (planResegment) is how a person asks the model to try again.
+// it still carries the failure it was opened with: a person decided it has nothing to segment. The note names the
+// films it leaves alone the way their rows read: hand-placed (saved with nothing placed, or placed by hand and not
+// marked reviewed) apart from the segmented ones. Re-segment (planResegment) is how a person asks the model to try again.
 export function planBatch({ visible, selected, running }) {
   const real = (visible ?? []).filter((study) => study.source === 'real');
   const chosen = selectedVisible(real, selected);
   const pool = chosen.length > 0 ? chosen : real;
-  const hand = pool.filter(isHandEmpty).length;
-  const unsegmented = pool.filter((study) => (!isSegmented(study) || study.processingError) && !isHandEmpty(study));
+  const unsegmented = pool.filter(needsSegmenting);
   const supported = unsegmented.filter((study) => inferenceView(study.view) && !regionRunReason(study));
   const unconfirmed = unsegmented.filter(study => inferenceView(study.view) && regionRunReason(study)).length;
   const unsupported = unsegmented.length - supported.length - unconfirmed;
   const ids = supported.map((study) => study.id);
-  const already = pool.length - unsegmented.length - hand;
+  const left = pool.filter((study) => !needsSegmenting(study));
+  const hand = left.filter(readsHandPlaced).length;
+  const already = left.length - hand;
   // The films not run, by kind: '2 already segmented · 1 hand-placed', or null when there are none.
   const handled = [already ? `${already} already segmented` : null, hand ? `${hand} hand-placed` : null]
     .filter(Boolean).join(SEP) || null;
@@ -129,13 +148,8 @@ export function withStopping(batch) {
   return { ...batch, stopping: true };
 }
 
-// A film is "waiting in the batch" (spec 9) from the one whose turn is starting -- index `done`;
-// state.running is what says it is in flight -- to the last. A film whose turn has ended sits
-// below `done` and is not waiting.
-export function isQueued(batch, studyId) {
-  if (!batch) return false;
-  return batch.ids.indexOf(studyId) >= batch.done;
-}
+// A film is "waiting in the batch" (spec 9): data/queue.js, re-exported here for its readers.
+export { isQueued };
 
 // The filter bar's progress text (spec 7.4) and the Studies nav row's sublabel (spec 9).
 export function progressText(batch) {
@@ -226,9 +240,11 @@ export function resegmentMessage(batch) {
 
 // (Task 7; design §3, HW21) The Re-segment prompt, once the ticked films' annotation files are
 // read: `handFilms` show hand levels, `unsaved` hold unsaved edits, `damaged` have a damaged file.
-export function resegmentPromptText({ total, handFilms, unsaved, damaged }) {
+// (Issue #81; review of 6e14d9d) `handEmpty` films were saved with nothing placed: Re-segment runs them, and says so.
+export function resegmentPromptText({ total, handFilms, unsaved, damaged, handEmpty = 0 }) {
   let text = `Re-segment ${filmCount(total)} with the current models?`;
   if (handFilms > 0) text += ` Your hand-edited levels on ${filmCount(handFilms)} are kept.`;
+  if (handEmpty > 0) text += ` The models will also try ${filmCount(handEmpty)} you saved with nothing placed.`;
   text += ' Films stay reviewed unless the model moves a level you didn\'t edit.';
   if (unsaved > 0) text += ` ${filmCount(unsaved)} with unsaved edits will be skipped.`;
   if (damaged > 0) {
@@ -304,6 +320,10 @@ export function createBatchDriver({ segment, getState, setState, showToast, pers
       let outcome;
       if (!study || study.addedAt !== identity.get(id) || (!resegment && study.measurements != null)) {
         outcome = { skipped: true };
+      } else if (!resegment && isHandEmpty(study)) {
+        // (Issue #81; review of 6e14d9d) Saved with nothing placed while it waited in the queue: planBatch would have
+        // left it alone, so its turn does too, and the closing toast names it. Re-segment, a person's own ask, runs it.
+        outcome = { skipped: true, id, name: studyName(study), reason: HAND_EMPTY_REASON };
       } else if (!inferenceView(study.view)) {
         outcome = { ok: false, id, name: studyName(study), reason: unsupportedViewReason(study.view) };
       } else if (regionRunReason(study)) {

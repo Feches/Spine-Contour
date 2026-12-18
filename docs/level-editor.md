@@ -482,7 +482,8 @@ With nothing ticked it reads `Re-segment selected`, disabled, titled `Tick the s
 first, in the bar: `Counting hand-edited films…`, then `Re-segment 2 films with the current models? Your hand-edited
 levels on 1 film are kept. Films stay reviewed unless the model moves a level you didn't edit.`, with a clause for the
 films that will be skipped, and **Re-segment** and **Cancel**. A film skipped with unsaved edits is counted there
-alone, not among the films whose hand-edited levels are kept. Changing the ticks withdraws the prompt. While it runs
+alone, not among the films whose hand-edited levels are kept. A ticked film saved with nothing placed (issue #81) is
+run too, and the prompt names it: `The models will also try 1 film you saved with nothing placed.` Changing the ticks withdraws the prompt. While it runs
 the bar shows the batch's count and Stop, and it ends with `Re-segmented 2 of 2 films. · 2 kept their review mark`, then
 `· N back in To Review`, `· N skipped with unsaved edits: …`, `· N not re-run: … (reason)`, today's clauses and `· 1
 annotation file not updated: …` (`2 annotation files`), each only when it applies. It is disabled, and refuses, while an
@@ -569,6 +570,16 @@ reading with no anterior side, R7) is not committed, so a film stays Failed unti
 (Discard after placing, CLEAR on the only placed level, or unchecking it) leaves the film no result at all: nothing is
 sent to `/measure`, and the film returns to what the editor found when Edit was clicked: Failed with the failure it held then, or
 Unsegmented when it held none, as a film that never ran or a hand-placed film reopened in a later session (the round's final review, I1).
+
+(Issue #81, PR #98; 2026-12-18) Pressing **Save edits** on such a film with nothing placed, every level never placed
+or unchecked, records that decision: the film reads **Hand-placed**, ahead of any failure it was opened with, until a
+run or a Region change clears the mark. It counts as TO REVIEW, but Mark reviewed stays blocked on it, since nothing
+is placed. The Find tab's **Segment N unsegmented** and **Segment N selected** leave it alone, ticked or not. The note
+beside the button names the films it leaves alone the way their rows read (`1 already segmented · 1 hand-placed`,
+`All selected studies are hand-placed`), and a batch that meets one saved this way while it waited in the queue names
+it in its closing toast (`1 not run: name (saved with nothing placed)`). **Re-segment** is how to ask the models to try
+it again, and its prompt says so (`The models will also try 1 film you saved with nothing placed.`): a successful run
+keeps every level that was unchecked hidden, and a failed one reads Failed.
 
 ~~A film whose segmentation failed keeps its Failed status after levels are placed on it by hand: it still sorts first
 and blocks Mark reviewed until a run succeeds or the owner decides otherwise (R24, on the human gate's checklist).~~
