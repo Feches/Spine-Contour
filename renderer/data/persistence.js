@@ -274,6 +274,8 @@ function validateStudy(entry, index) {
     flags: cleanFlags(entry.flags),
     // (2026-10-10, level editor) the film's label record file name under userData/labels/; optional-null, no STORE_VERSION bump
     labelFile: optionalText(entry.labelFile),
+    // (issue #81) saved from the level editor with nothing placed; optional, no STORE_VERSION bump
+    handEmpty: entry.handEmpty === true && !complete,
     reviewedAt,
     thumbnail: typeof entry.thumbnail === 'string' && entry.thumbnail.startsWith('data:image/') ? entry.thumbnail : null,
     measurements: complete ? measurements : null,
