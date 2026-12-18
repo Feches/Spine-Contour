@@ -259,6 +259,17 @@ test('findNeighbour: the next or previous row the list shows, from the open stud
   assert.equal(findNeighbour(unseg, 'SP-1002', 1)?.id, 'SP-1003');
   assert.equal(findNeighbour(unseg, 'SP-1002', -1)?.id, 'SP-1001');
   assert.equal(findNeighbour(unseg, 'SP-1000', -1), null);
+  // (Issue #82) A change to the open film can move it in a sorted list: under a STATUS sort a film placed by hand goes
+  // from the Unsegmented rows to the Hand-placed ones. Its neighbours are the rows either side of where it sat when it
+  // was opened, given as that order's ids.
+  const byStatus = { findSort: { key: 'status', dir: 'asc' }, ...ticks({ status: ['unseg'] }) };
+  const openedOrder = ['SP-1003', 'SP-1001', 'SP-1002', 'SP-1000'];
+  const moved = snapshot({ ...byStatus, studies: LIB.map((item) => (item.id === 'SP-1003' ? { ...item, ...SEG } : item)) });
+  assert.equal(findNeighbour(moved, 'SP-1003', 1), null, 'from its new place nothing follows');
+  assert.equal(findNeighbour(moved, 'SP-1003', 1, openedOrder)?.id, 'SP-1001');
+  assert.equal(findNeighbour(moved, 'SP-1001', -1, openedOrder), null, 'the moved film no longer passes the filter');
+  assert.equal(findNeighbour(moved, 'SP-1003', 1, ['SP-1001'])?.id ?? null, null, 'an order without the study is not used');
+  assert.equal(findNeighbour(moved, 'SP-1003', 1, ['SP-1003', 'SP-9999', 'SP-1001'])?.id, 'SP-1001', 'a deleted row is skipped');
   // The sort decides the direction.
   const asc = snapshot({ findSort: { key: 'date', dir: 'asc' } });
   assert.equal(findNeighbour(asc, 'SP-1003', 1)?.id, 'SP-1002');

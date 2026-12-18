@@ -61,6 +61,15 @@ test('a failed attempt is Failed even without measurements or when a prior resul
   assert.equal(deriveStatus(study), 'seg');
 });
 
+test('a real film saved from the level editor with nothing placed is Hand-placed until it has a result (issue #81)', () => {
+  const empty = { source: 'real', measurements: null, handEmpty: true };
+  assert.equal(deriveStatus(empty), 'hand');
+  assert.equal(deriveStatus({ ...empty, processingError: 'No usable anatomy.' }), 'hand', 'it outranks the failure it was opened with');
+  assert.equal(deriveStatus({ ...empty, handEmpty: false, processingError: 'No usable anatomy.' }), 'fail', 'a later failed run clears the mark');
+  assert.equal(deriveStatus({ ...empty, handEmpty: false }), 'unseg');
+  assert.equal(deriveStatus({ ...empty, source: 'demo' }), 'unseg');
+});
+
 test('deriveStatus returns seg when residual and confidence both pass', () => {
   const study = { measurements: { PI: 50, PT: 20, SS: 30 }, qc: { femoral: { confidence: 0.9 } } };
   assert.equal(deriveStatus(study), 'seg');

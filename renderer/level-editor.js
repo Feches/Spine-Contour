@@ -414,6 +414,12 @@ async function writeRecord(studyId, addedAt, editorOf, imageOptions) {
 // The studies with `file` named on the one record it was written for (that id and that `addedAt`). (Spec §3.5) With
 // `labelComment` (a string, or null for none) the study's display copy of the record's comment is set in the same
 // patch; left out (undefined), it is left alone, which is what Mark reviewed's zero-change record does.
+// (Issue #81) Whether a save leaves a film no model produced with nothing placed: it then reads Hand-placed
+// (data/status.js deriveStatus), not Unsegmented or Failed.
+function savedEmpty(editor, study) {
+  return Boolean(study) && study.measurements == null && isHandPlaced(study) && projectionIsEmpty(projectGeometry(editor, study));
+}
+
 function withLabelFile(studies, studyId, addedAt, file, labelComment) {
   return studies.map((item) => (item.id === studyId && item.addedAt === addedAt
     ? { ...item, labelFile: file, ...(labelComment === undefined ? {} : { labelComment }) }
@@ -467,9 +473,11 @@ export async function saveLevelEdits() {
     const labelComment = normalizeComment(current.comment);
     const latest = currentEditor(after);
     const open = latest && latest.studyId === studyId ? latest : null;
+    const handEmpty = savedEmpty(current, studyOf(after, studyId));
     setState((s) => ({
-      ...(kept.labelFile === file && kept.labelComment === labelComment
-        ? {} : { studies: withLabelFile(s.studies, studyId, addedAt, file, labelComment) }),
+      ...(kept.labelFile === file && kept.labelComment === labelComment && Boolean(kept.handEmpty) === handEmpty
+        ? {} : { studies: withLabelFile(s.studies, studyId, addedAt, file, labelComment)
+          .map((item) => (item.id === studyId && item.addedAt === addedAt ? { ...item, handEmpty } : item)) }),
       // (plan P3) Only the saved text moves to what was written: `comment` stays as typed, so text typed while the file
       // was being written is still unsaved, as a level changed meanwhile is.
       ...(open ? { levelEditor: { ...open, baseline: saved.baseline, record: saved.record, savedComment: saved.savedComment } } : {}),
