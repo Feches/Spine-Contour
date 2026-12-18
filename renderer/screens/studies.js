@@ -1039,7 +1039,10 @@ function askToResegment(ids) {
 //   its qc says landmark edits were committed, the old model (the prediction snapshot, else the stored result; a
 //   rejected read gives null) and the parsed file (null when the study names none or it is missing);
 // - handFilms: the file read whole and some hand level of it in the film's own region (handShown, the film as carrier),
-//   for a film that is not unsaved (final review M8-4: an unsaved film is skipped, so its levels are not "kept").
+//   for a film that is not unsaved (final review M8-4: an unsaved film is skipped, so its levels are not "kept") and
+//   was not saved with nothing placed;
+// - handEmpty (issue #81): a film saved with nothing placed that is not unsaved, whether its levels were never placed
+//   or were unchecked (an unchecked level is a hand level, but nothing of it is kept on the film).
 // The films are read one after another; once the prompt was withdrawn or replaced (its token no longer matches) the
 // count stops and its result is thrown away. A film deleted or re-added meanwhile is counted nowhere: its turn skips
 // it.
@@ -1082,9 +1085,10 @@ async function countResegment(ids, token) {
       continue;
     }
     const shown = record ? handShown({ hand: handLevels(record), region: studyRegion(film), carrier: film }) : [];
-    if (shown.length > 0) counts.handFilms += 1;
-    // (Issue #81; review of 6e14d9d) A film saved with nothing placed shows no hand level: the prompt names it apart.
-    else if (isHandEmpty(film)) counts.handEmpty += 1;
+    // (Issue #81; reviews of 6e14d9d and 1ef9135) A film saved with nothing placed is named apart, first: the levels
+    // unchecked on it are hand levels, but nothing is placed on it to keep.
+    if (isHandEmpty(film)) counts.handEmpty += 1;
+    else if (shown.length > 0) counts.handFilms += 1;
   }
   if (!ours() || confirmingResegment.phase !== 'counting') return;
   confirmingResegment = { ...confirmingResegment, phase: 'ready', counts };

@@ -483,7 +483,9 @@ first, in the bar: `Counting hand-edited films…`, then `Re-segment 2 films wit
 levels on 1 film are kept. Films stay reviewed unless the model moves a level you didn't edit.`, with a clause for the
 films that will be skipped, and **Re-segment** and **Cancel**. A film skipped with unsaved edits is counted there
 alone, not among the films whose hand-edited levels are kept. A ticked film saved with nothing placed (issue #81) is
-run too, and the prompt names it: `The models will also try 1 film you saved with nothing placed.` Changing the ticks withdraws the prompt. While it runs
+run too, and the prompt names it apart from the films whose hand-edited levels are kept (`1 of them was saved with
+nothing placed.`, or `You saved it with nothing placed.` when it is the only film ticked). Changing the ticks withdraws
+the prompt. While it runs
 the bar shows the batch's count and Stop, and it ends with `Re-segmented 2 of 2 films. · 2 kept their review mark`, then
 `· N back in To Review`, `· N skipped with unsaved edits: …`, `· N not re-run: … (reason)`, today's clauses and `· 1
 annotation file not updated: …` (`2 annotation files`), each only when it applies. It is disabled, and refuses, while an
@@ -578,7 +580,7 @@ is placed. The Find tab's **Segment N unsegmented** and **Segment N selected** l
 beside the button names the films it leaves alone the way their rows read (`1 already segmented · 1 hand-placed`,
 `All selected studies are hand-placed`), and a batch that meets one saved this way while it waited in the queue names
 it in its closing toast (`1 not run: name (saved with nothing placed)`). **Re-segment** is how to ask the models to try
-it again, and its prompt says so (`The models will also try 1 film you saved with nothing placed.`): a successful run
+it again, and its prompt says so (`You saved it with nothing placed.`): a successful run
 keeps every level that was unchecked hidden, and a failed one reads Failed.
 
 ~~A film whose segmentation failed keeps its Failed status after levels are placed on it by hand: it still sorts first

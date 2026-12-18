@@ -179,7 +179,7 @@ test('planBatch counts a film placed by hand among the hand-placed ones, as its 
 });
 
 // The button runs exactly the films whose rows read Unsegmented or Failed, and the note calls a film it leaves alone
-// hand-placed exactly when its row reads Hand-placed: planBatch cannot import data/status.js, so this pins the two.
+// hand-placed exactly when its row reads Hand-placed: planBatch derives both itself, so this pins it to deriveStatus.
 test('planBatch runs what reads Unsegmented or Failed and names hand-placed what reads Hand-placed, over every kind of film', () => {
   const measured = { PI: 50, PT: 12, SS: 38, LL: { 'L1-S1': 49 } };
   let checked = 0;
@@ -713,7 +713,11 @@ test('resegmentPromptText: the count, the kept hand-edited films, the review rul
 // (Review of 6e14d9d) Re-segment runs a ticked film saved with nothing placed; the prompt says so before it does.
 test('resegmentPromptText names the films saved with nothing placed that the models will try', () => {
   assert.equal(resegmentPromptText({ total: 3, handFilms: 1, unsaved: 0, damaged: 0, handEmpty: 2 }),
-    'Re-segment 3 films with the current models? Your hand-edited levels on 1 film are kept. The models will also try 2 films you saved with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit.');
+    'Re-segment 3 films with the current models? Your hand-edited levels on 1 film are kept. 2 of them were saved with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit.');
+  assert.equal(resegmentPromptText({ total: 3, handFilms: 0, unsaved: 1, damaged: 1, handEmpty: 1 }),
+    'Re-segment 3 films with the current models? 1 of them was saved with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit. 1 film with unsaved edits will be skipped. 1 film\'s annotation file is damaged and will be skipped.');
   assert.equal(resegmentPromptText({ total: 1, handFilms: 0, unsaved: 0, damaged: 0, handEmpty: 1 }),
-    'Re-segment 1 film with the current models? The models will also try 1 film you saved with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit.');
+    'Re-segment 1 film with the current models? You saved it with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit.');
+  assert.equal(resegmentPromptText({ total: 2, handFilms: 0, unsaved: 0, damaged: 0, handEmpty: 2 }),
+    'Re-segment 2 films with the current models? You saved all 2 with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit.');
 });

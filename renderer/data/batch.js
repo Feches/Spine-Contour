@@ -240,11 +240,16 @@ export function resegmentMessage(batch) {
 
 // (Task 7; design §3, HW21) The Re-segment prompt, once the ticked films' annotation files are
 // read: `handFilms` show hand levels, `unsaved` hold unsaved edits, `damaged` have a damaged file.
-// (Issue #81; review of 6e14d9d) `handEmpty` films were saved with nothing placed: Re-segment runs them, and says so.
+// (Issue #81; reviews of 6e14d9d and 1ef9135) `handEmpty` films were saved with nothing placed: Re-segment runs them,
+// and says so. They are among the `total` and counted nowhere else.
 export function resegmentPromptText({ total, handFilms, unsaved, damaged, handEmpty = 0 }) {
   let text = `Re-segment ${filmCount(total)} with the current models?`;
   if (handFilms > 0) text += ` Your hand-edited levels on ${filmCount(handFilms)} are kept.`;
-  if (handEmpty > 0) text += ` The models will also try ${filmCount(handEmpty)} you saved with nothing placed.`;
+  if (handEmpty > 0 && handEmpty === total) {
+    text += total === 1 ? ' You saved it with nothing placed.' : ` You saved all ${total} with nothing placed.`;
+  } else if (handEmpty > 0) {
+    text += ` ${handEmpty} of them ${handEmpty === 1 ? 'was' : 'were'} saved with nothing placed.`;
+  }
   text += ' Films stay reviewed unless the model moves a level you didn\'t edit.';
   if (unsaved > 0) text += ` ${filmCount(unsaved)} with unsaved edits will be skipped.`;
   if (damaged > 0) {
