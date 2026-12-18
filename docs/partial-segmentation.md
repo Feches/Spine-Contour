@@ -35,6 +35,8 @@ HRNet always regresses all landmark slots, so its levels
 now require a mean corner heatmap peak of at least 0.25 (`HRNET_VISIBLE_PEAK`) and a
 finite, convex, nondegenerate quadrilateral inside the film. The peak is a conservative
 presence check, not a calibrated confidence estimate; it can withhold a real level.
+A crop that shows one level or none is read again on the visible film, which is used
+when it shows more levels.
 
 The check replaces the body mask of a vertebral U-Net, removed with it. The two were
 compared on annotated lumbar and full-spine films, whole and framed on S1, and on

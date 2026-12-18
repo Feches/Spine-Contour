@@ -601,13 +601,14 @@ def spinopelvic_prediction(
     corners = _visible_levels(frame, transform, raw.shape)
     empty_crop_fallback = False
     whole_window = framing.fallback_window(raw)
-    if not corners and tuple(window) != tuple(whole_window):
-        runtime.report("framing", "No lumbar bodies in the selected crop; checking the visible film")
+    # One level is as likely a stray as a spine, so the visible film is checked then too.
+    if len(corners) <= 1 and tuple(window) != tuple(whole_window):
+        runtime.report("framing", "Too few lumbar bodies in the selected crop; checking the visible film")
         whole_canvas, whole_transform = framing.prepare_crop(raw, whole_window)
         whole_frame = _read_frame(whole_canvas,
                                   raw[whole_window[1]:whole_window[3], whole_window[0]:whole_window[2]])
         whole_corners = _visible_levels(whole_frame, whole_transform, raw.shape)
-        if whole_corners:
+        if len(whole_corners) > len(corners):
             canvas, transform, frame = whole_canvas, whole_transform, whole_frame
             window, corners = whole_window, whole_corners
             fallback, reframed, empty_crop_fallback = True, False, True

@@ -90,3 +90,23 @@ def test_letterbox_padding_cannot_supply_a_phantom_level(monkeypatch):
     monkeypatch.setattr(models, '_read_frame', lambda *args: output)
     result = models.spinopelvic_prediction(np.zeros((1200, 400), np.uint8))
     assert set(result['landmarks']['vertebrae']) == {'L1'}
+
+
+@pytest.mark.parametrize('crop, whole, kept, window', [
+    (['L5'], ['L1', 'L2', 'L3', 'L4'], ['L1', 'L2', 'L3', 'L4'], [0, 0, 768, 768]),
+    (['L5'], ['L4'], ['L5'], [100, 100, 600, 600]),
+    (['L4', 'L5'], ['L1', 'L2', 'L3', 'L4'], ['L4', 'L5'], [100, 100, 600, 600]),
+])
+def test_a_crop_showing_one_level_gives_way_only_to_a_whole_film_showing_more(monkeypatch, crop, whole, kept, window):
+    located = {'window': (100, 100, 600, 600), 'searched': True, 'whole_film_won': False,
+               'whole_film_cost': 1., 'confidence': .95, 'cost': 1., 'candidates': 8}
+    monkeypatch.setattr(framing, 'locate', lambda *args: located)
+    monkeypatch.setattr(framing, 'reframe', lambda *args: None)
+    s1 = np.array([[300., 700.], [400., 700.]])
+    monkeypatch.setattr(models, '_read_frame',
+                        lambda canvas, film: frame(crop if film.shape == (500, 500) else whole, s1))
+    prediction = models.spinopelvic_prediction(np.zeros((768, 768), np.uint8))
+    assert set(prediction['landmarks']['vertebrae']) == set(kept)
+    assert prediction['framing']['window'] == window
+    assert prediction['framing']['empty_crop_recovered'] is (window == [0, 0, 768, 768])
+
