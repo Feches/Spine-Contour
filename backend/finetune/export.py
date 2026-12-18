@@ -17,7 +17,7 @@ import torch
 from ..model_export_checks import check_landmark_coordinates
 from ..models import cervical_anatomical as anatomy
 from ..models import models as inference
-from ..models.hrnet import decode_heatmaps
+from ..models.hrnet import decode_heatmaps, heatmap_peaks
 from . import common
 
 OPSET = 17
@@ -48,21 +48,25 @@ def lumbar(model, destination: Path, samples: list[np.ndarray], checkpoint_sha: 
             self.network = network
 
         def forward(self, image):
-            return decode_heatmaps(self.network(image), 4)
+            heat = self.network(image)
+            # The app keeps a level by the height of its corners' heatmap peaks, so the graph gives both.
+            return decode_heatmaps(heat, 4), heatmap_peaks(heat)
 
     network = Landmarks(model).eval()    # the exporter restores the wrapper's own mode afterwards
     path = destination / "hrnet.onnx"
     tensors = [torch.from_numpy(sample)[None] for sample in samples[:2]]
     with torch.inference_mode():
         torch.onnx.export(network, (tensors[0],), str(path), dynamo=False, opset_version=OPSET,
-                          input_names=["image"], output_names=["output"])
+                          input_names=["image"], output_names=["output", "peaks"])
     onnx.checker.check_model(str(path))
     session = _session(path)
     for tensor in tensors + [torch.zeros_like(tensors[0])]:
         with torch.inference_mode():
-            expected, heat = network(tensor).numpy(), model(tensor).numpy()
-        actual = session.run(None, {"image": tensor.numpy()})[0]
-        check_landmark_coordinates(actual, expected, heat, empty_input=not bool(tensor.any()))
+            (expected, peaks), heat = network(tensor), model(tensor).numpy()
+        actual, actual_peaks = session.run(None, {"image": tensor.numpy()})
+        check_landmark_coordinates(actual, expected.numpy(), heat, empty_input=not bool(tensor.any()))
+        if not np.allclose(actual_peaks, peaks.numpy(), atol=1e-3):
+            raise RuntimeError("The exported lumbar model's heatmap peaks differ from the trained model's.")
     _write(path, {"kind": "hrnet", "opset": OPSET, "size": inference.MODEL_IMAGE_SIZE, "precision": "float32",
                   "s1_top_detection_only": False, "checkpoint_sha256": checkpoint_sha}, provenance)
     return path
