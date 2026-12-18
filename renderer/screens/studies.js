@@ -122,6 +122,8 @@ export function newStudy({ id, fileName, filePath, workspaceFolder = null }) {
     measurements: null, geometry: null, qc: null, clinical: {},
     // (1.0.13) the last failed attempt's reason; (2026-10-01, issue #39) and when it failed.
     processingError: null, processingErrorAt: null,
+    // (issue #81) set by Save edits on a film with nothing placed; cleared by a run or a Region change.
+    handEmpty: false,
   };
 }
 

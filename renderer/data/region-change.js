@@ -14,7 +14,7 @@ const REGIONS = REGION_CHOICES.map(([value]) => value);
 // the crops of the region they were drawn for.
 const CLEARED = Object.freeze({
   anteriorSide: null, geometry: null, measurements: null, qc: null, reviewedAt: null, predictionId: null,
-  processingError: null, processingErrorAt: null, regionHints: null,
+  processingError: null, processingErrorAt: null, regionHints: null, handEmpty: false,
 });
 
 const requested = (study) => (REGIONS.includes(study?.region) ? study.region : 'auto');

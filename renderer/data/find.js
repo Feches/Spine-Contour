@@ -316,8 +316,15 @@ export function findVisible(state) {
 // It steps from the study's OWN place in the full order, whether or not the study still passes the filters: a film
 // marked reviewed under the Needs review tick has left the list, and its next is still the row after where it sat, so
 // review-then-arrow goes straight down the list. A study not in the library has no neighbours.
-export function findNeighbour(state, id, step) {
-  const order = findOrder(state);
+// (Issue #82) `openedOrder` is the ids of findOrder as they stood when the study was opened. A change to the open film
+// can move it in a sorted list (hand-placing it under a STATUS sort), and its neighbours are still the rows either side
+// of where it sat. Without it, or when the study is not in it, the live order is used.
+export function findNeighbour(state, id, step, openedOrder = null) {
+  let order = findOrder(state);
+  if (Array.isArray(openedOrder) && openedOrder.includes(id)) {
+    const byId = new Map(order.map((study) => [study.id, study]));
+    order = openedOrder.map((item) => byId.get(item)).filter(Boolean);
+  }
   const start = order.findIndex((study) => study.id === id);
   if (start === -1) return null;
   const shows = findPredicate(state);

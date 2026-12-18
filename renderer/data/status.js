@@ -137,6 +137,9 @@ export function reviewReasons(study) {
 /** @returns {'fail'|'unseg'|'ok'|'hand'|'rev'|'seg'} */
 export function deriveStatus(study) {
   if (!study) return 'unseg';
+  // (Issue #81) A film a person saved from the level editor with nothing placed -- no level of it can be -- has been
+  // dealt with by hand. It outranks the failure it may still carry; a later run's failure clears the mark.
+  if (study.measurements == null && study.source === 'real' && study.handEmpty === true) return 'hand';
   if (study.processingError) return 'fail';
   if (study.measurements == null) return 'unseg';
   if (isReviewed(study)) return 'ok';

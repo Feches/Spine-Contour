@@ -27,7 +27,7 @@ test('a changed study is cleared exactly as the Analysis Region select clears it
   const after = applyRegionChange(before, [1], 'full_spine');
   assert.equal(after[1], before[1], 'untouched records keep their identity');
   assert.deepEqual(after[0], { ...before[0], region: 'full_spine', anteriorSide: null, geometry: null, measurements: null,
-    qc: null, reviewedAt: null, predictionId: null, processingError: null, processingErrorAt: null, regionHints: null });
+    qc: null, reviewedAt: null, predictionId: null, processingError: null, processingErrorAt: null, regionHints: null, handEmpty: false });
   assert.equal(after[0].name, 'film 1');
 });
 
