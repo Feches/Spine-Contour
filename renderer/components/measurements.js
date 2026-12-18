@@ -4,6 +4,7 @@ import { globalSvaRows } from '../data/global-sva.js';
 import { landmarkReviewReasons, reviewMovedText } from '../data/status.js';
 import { el, clear } from '../dom.js';
 import { getState, setState } from '../store.js';
+import { estimateNote, withEstimates } from '../data/estimates.js';
 import { calibrationSummary } from '../data/calibration.js';
 import { DISC_POSITIONS } from '../data/disc-heights.js';
 import { sagittalRows, lordosisRows, discRows, alignmentRows, isConsistent } from '../data/measurements.js';
@@ -29,7 +30,7 @@ export function measurementWarnings(qc, region) {
 }
 
 function formatRowValue(row) {
-  return row.absent ? '\u2014' : `${row.value.toFixed(1)}${row.unit}`;
+  return row.absent ? '\u2014' : `${row.estimated ? '\u2248' : ''}${row.value.toFixed(1)}${row.unit}`;
 }
 
 function section(title, ...children) {
@@ -48,6 +49,7 @@ function rowButton(row, onClick) {
     class: `meas-row${row.highlight ? ' is-selected' : ''}`,
     'aria-pressed': row.highlight ? 'true' : 'false',
     'data-row-key': row.key,
+    ...(row.estimated ? { 'data-estimated': 'true', title: `Estimated from ${row.estimated}` } : {}),
     onClick,
   },
     el('div', { class: 'meas-label' }, row.label),
@@ -156,17 +158,23 @@ export function mountMeasurements(container) {
     const measurements = pending ? null : study.measurements;
     const cervical = studyRegion(study) === 'cervical';
     const fullSpine = studyRegion(study) === 'full_spine';
-    const rows = cervical ? cervicalRows(pending ? { region: 'cervical' } : study, state.selectedLevel)
+    // (Issue #93) An absent value with a usable stand-in shows as an estimate; nothing is estimated while pending.
+    const fill = (list) => (pending ? list : withEstimates(list, study));
+    const noteFor = (list) => { const text = estimateNote(list); return text ? [el('div', { class: 'meas-note' }, text)] : []; };
+    const rows = fill(cervical ? cervicalRows(pending ? { region: 'cervical' } : study, state.selectedLevel)
       : fullSpine ? globalSvaRows(pending ? { region: 'full_spine' } : study, state.selectedLevel)
-      : sagittalRows(measurements, { selectedLevel: state.selectedLevel });
+      : sagittalRows(measurements, { selectedLevel: state.selectedLevel }));
+    const pelvicRows = fullSpine ? fill(sagittalRows(measurements, { selectedLevel: state.selectedLevel })) : [];
+    const neckRows = fullSpine ? fill(cervicalRows(pending ? { region: 'full_spine' } : study, state.selectedLevel)) : [];
 
     const section1 = section(cervical ? '01 — CERVICAL ALIGNMENT' : fullSpine ? '01 — GLOBAL ALIGNMENT' : '01 \u2014 SAGITTAL PARAMETERS',
       el('div', { class: 'meas-rows' },
-        ...rows.map((row) => rowButton(row, () => toggleLevel(cervical || fullSpine ? row.key : ROW_LEVELS[row.key])))));
+        ...rows.map((row) => rowButton(row, () => toggleLevel(cervical || fullSpine ? row.key : ROW_LEVELS[row.key])))),
+      ...noteFor(rows));
 
     const lumbarSection = fullSpine ? section('03 — SAGITTAL PARAMETERS',
-      el('div', { class: 'meas-rows' }, ...sagittalRows(measurements, { selectedLevel: state.selectedLevel })
-        .map(row => rowButton(row, () => toggleLevel(ROW_LEVELS[row.key]))))) : section1;
+      el('div', { class: 'meas-rows' }, ...pelvicRows
+        .map(row => rowButton(row, () => toggleLevel(ROW_LEVELS[row.key])))), ...noteFor(pelvicRows)) : section1;
     if (!cervical) lumbarSection.append(el('button', {
       type: 'button',
       class: 'meas-disclosure',
@@ -227,8 +235,8 @@ export function mountMeasurements(container) {
       section1.append(el('div', { class: 'meas-note' },
         'C7–S1 SVA: C7 body centroid to the S1 posterosuperior corner, parallel to the image horizontal; positive anterior. Review the C7 centroid and both S1 endplate corners.'));
       const cervicalSection = section('02 — CERVICAL ALIGNMENT',
-        el('div', { class: 'meas-rows' }, ...cervicalRows(pending ? { region: 'full_spine' } : study, state.selectedLevel)
-          .map(row => rowButton(row, () => toggleLevel(row.key)))),
+        el('div', { class: 'meas-rows' }, ...neckRows.map(row => rowButton(row, () => toggleLevel(row.key)))),
+        ...noteFor(neckRows),
         el('div', { class: 'meas-note' }, 'Only measurements with visible, usable landmarks are shown. Review C2/C7 endplates and the C2 centroid; the T1 slope also needs the T1 superior endplate.'));
       root.append(section1, cervicalSection, lumbarSection, segmentalSection, section2, calibrationSection);
     } else if (cervical) {

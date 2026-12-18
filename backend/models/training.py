@@ -5,12 +5,12 @@ import torch.nn as nn
 from torchvision.models.detection import keypointrcnn_resnet50_fpn
 from torchvision.models.detection.keypoint_rcnn import KeypointRCNNPredictor
 from .hrnet import build_hrnet_model, decode_heatmaps
-from .models import (MODEL_IMAGE_SIZE, VERTEBRA_WEIGHTS_PATH, FEMORAL_WEIGHTS_PATH,
+from .models import (MODEL_IMAGE_SIZE, FEMORAL_WEIGHTS_PATH,
                      S1_WEIGHTS_PATH, HRNET_WEIGHTS_PATH)
 
 
 def build_unet(checkpoint: dict[str, object], classes: int) -> nn.Module:
-    """Build the exact ResNet-34 U-Net used for both segmentation checkpoints."""
+    """Build the exact ResNet-34 U-Net used for the femoral-head checkpoint."""
 
     return smp.Unet(
         encoder_name=str(checkpoint.get("encoder", "resnet34")),
@@ -39,9 +39,7 @@ def build_s1_model(size: int = MODEL_IMAGE_SIZE) -> nn.Module:
 
 
 def load_checkpoint(kind: str, device: str) -> nn.Module:
-    if kind == "vertebra":
-        path, classes = VERTEBRA_WEIGHTS_PATH, 6
-    elif kind == "femoral":
+    if kind == "femoral":
         path, classes = FEMORAL_WEIGHTS_PATH, 1
     elif kind == "s1":
         path, classes = S1_WEIGHTS_PATH, None

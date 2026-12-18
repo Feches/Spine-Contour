@@ -1,11 +1,8 @@
 """HRNet landmark head: L1-L5 corners and the S1 endplate as heatmaps.
 
-An alternative source for the vertebral corners. The U-Net path reads a body's
-corners off its mask, which cannot place a corner where the mask has no pixels;
-this head regresses each corner directly, so it recovers a body the mask missed
-and never leaves a level out -- and, for the same reason, it has no "missing
-level" to report when it is wrong. The two are offered as a choice rather than
-one replacing the other.
+This head regresses each corner directly, so it never leaves a level out and has
+no "missing level" to report. The height of each heatmap's peak stands in for
+that: it is low where the model found nothing, and the caller drops those levels.
 """
 
 from __future__ import annotations
@@ -82,3 +79,8 @@ def decode_heatmaps(heat: torch.Tensor, stride: int, window: int = 3) -> torch.T
     # point/stride with no half-pixel offset. Adding one would bias every
     # landmark by 1.5 px.
     return torch.stack([cx, cy], dim=2) * stride
+
+
+def heatmap_peaks(heat: torch.Tensor) -> torch.Tensor:
+    """The highest value of each landmark's heatmap, (batch, landmarks)."""
+    return heat.flatten(2).amax(dim=2)

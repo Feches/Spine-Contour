@@ -38,10 +38,10 @@ def verify(gpu=None, parity_films=None):
             elif kind == 'cervical_detr':
                 assert output[0].shape == (1, 100, 2) and output[1].shape == (1, 100, 4)
             else:
-                expected = {'vertebra': (1, 6, 768, 768),
-                            'femoral': (1, 1, models.FEMORAL_IMAGE_SIZE, models.FEMORAL_IMAGE_SIZE),
+                expected = {'femoral': (1, 1, models.FEMORAL_IMAGE_SIZE, models.FEMORAL_IMAGE_SIZE),
                             'hrnet': (1, 22, 2), 'cervical_hrnet': (1, 23, 96, 96), 'cervical_anatomical_hrnet': (1, 23, 128, 96)}[kind]
                 assert output[0].shape == expected
+                if kind == 'hrnet': assert output[1].shape == (1, 22)
             results[kind] = [list(value.shape) for value in output]
         models.release_models()
         session, contract = learned_region._load(1)

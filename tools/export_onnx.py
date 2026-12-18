@@ -21,7 +21,7 @@ def export(kind, destination):
     import onnxruntime as ort
     import torch
     from backend.models import models
-    from backend.models.hrnet import decode_heatmaps
+    from backend.models.hrnet import decode_heatmaps, heatmap_peaks
 
     torch.set_num_threads(2)
     from backend.models.training import load_checkpoint
@@ -47,13 +47,14 @@ def export(kind, destination):
             self.network = network
 
         def forward(self, image):
-            return decode_heatmaps(self.network(image), self.network.heatmap_stride)
+            heat = self.network(image)
+            return decode_heatmaps(heat, self.network.heatmap_stride), heatmap_peaks(heat)
 
     network = Detector(model) if kind == 's1' else Landmarks(model) if kind == 'hrnet' else model
     torch.manual_seed(123)
     size = models.FEMORAL_IMAGE_SIZE if kind == 'femoral' else models.MODEL_IMAGE_SIZE
     sample = torch.rand(1, 3 if kind == 's1' else 1, size, size)
-    names = ['scores', 'keypoints'] if kind == 's1' else ['output']
+    names = {'s1': ['scores', 'keypoints'], 'hrnet': ['output', 'peaks']}.get(kind, ['output'])
     path = destination / f'{kind}.onnx'
     destination.mkdir(parents=True, exist_ok=True)
     # TorchVision's supported detection exporter uses scripted ONNX loops for
@@ -71,16 +72,15 @@ def export(kind, destination):
             expected = network(tensor)
         expected = expected if isinstance(expected, tuple) else (expected,)
         actual = session.run(None, {'image': tensor.numpy()})
-        for left, right in zip(expected, actual):
-            if kind == 'hrnet':
+        for name, left, right in zip(names, expected, actual):
+            if kind == 'hrnet' and name == 'output':
                 from backend.model_export_checks import check_landmark_coordinates
                 with torch.inference_mode():
                     heat = model(tensor).numpy()
                 check_landmark_coordinates(right, left.numpy(), heat, empty_input=not bool(tensor.any()))
             else:
                 np.testing.assert_allclose(left.numpy(), right, rtol=2e-3, atol=2e-3)
-    checkpoint = {'s1': models.S1_WEIGHTS_PATH, 'vertebra': models.VERTEBRA_WEIGHTS_PATH,
-                  'femoral': models.FEMORAL_WEIGHTS_PATH, 'hrnet': models.HRNET_WEIGHTS_PATH}[kind]
+    checkpoint = {'s1': models.S1_WEIGHTS_PATH, 'femoral': models.FEMORAL_WEIGHTS_PATH, 'hrnet': models.HRNET_WEIGHTS_PATH}[kind]
     metadata = {'kind': kind, 'opset': 17, 'size': size, 'precision': 'float32',
                 's1_top_detection_only': kind == 's1',
                 'checkpoint_sha256': hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
@@ -98,7 +98,7 @@ def export(kind, destination):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--kind', choices=['vertebra', 'femoral', 's1', 'hrnet', 'cervical_anatomical_hrnet'])
+    parser.add_argument('--kind', choices=['femoral', 's1', 'hrnet', 'cervical_anatomical_hrnet'])
     parser.add_argument('--output', type=Path, default=ROOT / 'backend' / 'onnx')
     parser.add_argument('--cervical-checkpoint', type=Path,
                         help='Anatomical cervical training checkpoint for a complete export')
@@ -134,7 +134,7 @@ if __name__ == '__main__':
     else:
         # Bound conversion memory; each model is exported in a fresh process.
         import subprocess
-        for kind in ('s1', 'vertebra', 'femoral', 'hrnet'):
+        for kind in ('s1', 'femoral', 'hrnet'):
             subprocess.run([sys.executable, __file__, '--kind', kind, '--output', str(args.output)], check=True)
         subprocess.run([sys.executable, str(ROOT / 'tools' / 'export_cervical_onnx.py'),
                         '--output', str(args.output)], check=True)

@@ -5,6 +5,7 @@ import { normaliseTimepoint, normaliseView, parseFilmDate, PRE_OP } from './time
 import { normalizeCalibration } from './calibration.js';
 import { fileStem, studyName } from './labels.js';
 import { flagsText, mergeFlags } from './flags.js';
+import { estimateColumns } from './estimates.js';
 
 // fileStem moved to data/labels.js on 2026-09-12 (labels.js must not import this module, which now
 // imports studyName from it); re-exported so its importers and the contract's module list hold.
@@ -125,6 +126,8 @@ export function toCsv(studies) {
   const withCalibration = rows.some(study => normalizeCalibration(study.calibration));
   const columns = exportMeasurementColumns(rows);
   const withRegions = rows.some(study => studyRegion(study) !== 'lumbar');
+  // (Issue #93) Estimates go in their own columns, written only when a film has one; a measured column never holds one.
+  const estimated = estimateColumns(rows, round1);
 
   const citation = [
     '# Spine Contour export',
@@ -139,7 +142,7 @@ export function toCsv(studies) {
   // two same-day films of one subject apart. Absent values are empty, never 0 or —.
   // (2026-11-16) Flags follows Note, always written, empty for a film with none (study-flags spec FL21,
   // 4.6); the cell joins the film's cleaned flags with '; '.
-  const header = ['Study ID', 'View', 'Subject', 'Timepoint', 'Film date', 'Note', 'Flags', ...(withRegions ? ['Spine region', 'Anterior image side'] : []), ...columns, ...fields,
+  const header = ['Study ID', 'View', 'Subject', 'Timepoint', 'Film date', 'Note', 'Flags', ...(withRegions ? ['Spine region', 'Anterior image side'] : []), ...columns, ...estimated.header, ...fields,
     ...(withCalibration ? CALIBRATION_COLUMNS : [])];
 
   const lines = [...citation, header.map(escapeField).join(',')];
@@ -155,6 +158,7 @@ export function toCsv(studies) {
       // (2026-10-19) The label the Find list's REGION column shows, not the stored key: a film with no run is Unknown, not 'auto'.
       ...(withRegions ? [regionLabel(regionKey(study)), studyRegion(study) !== 'lumbar' ? study.geometry?.anterior_side ?? study.anteriorSide ?? '' : ''] : []),
       ...measurementValues(study, columns),
+      ...estimated.cells(study),
       ...fields.map((field) => (study.clinical && study.clinical[field] != null ? study.clinical[field] : '')),
       ...(withCalibration ? calibrationCells(study) : []),
     ];

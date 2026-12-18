@@ -410,7 +410,7 @@ def test_cancelled_gpu_attempt_never_restarts_on_cpu(monkeypatch, devices):
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Requires the real DirectML runtime')
 def test_real_directml_invalid_adapter_aborts_without_fallback():
-    path = models.ONNX_DIRECTORY / 'vertebra.onnx'
+    path = models.ONNX_DIRECTORY / 'hrnet.onnx'
     assert path.is_file(), 'Export models before Windows runtime tests'
     with pytest.raises(runtime.GpuFailure):
         model = models.InferenceModel(path, (1, True, 2147483647),

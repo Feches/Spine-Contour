@@ -21,8 +21,9 @@ import onnxruntime as ort
 ort.disable_telemetry_events()
 
 try:
-    from .. import processors, runtime
+    from .. import model_overrides, processors, runtime
 except ImportError:
+    import model_overrides
     import processors
     import runtime
 
@@ -72,19 +73,19 @@ FEMORAL_IMAGE_SIZE = 640
 FEMORAL_THRESHOLD = 0.35
 FEMORAL_MODEL_REVISION = "20260923-conservative-clahe-flip"
 WEIGHTS_DIRECTORY = Path(__file__).resolve().parent.parent / "weights"
-VERTEBRA_WEIGHTS_PATH = WEIGHTS_DIRECTORY / "vertebra_unet.pt"
 FEMORAL_WEIGHTS_PATH = WEIGHTS_DIRECTORY / "femoral_unet.pt"
 S1_WEIGHTS_PATH = WEIGHTS_DIRECTORY / "s1_keypointrcnn.pt"
 HRNET_WEIGHTS_PATH = WEIGHTS_DIRECTORY / "hrnet_landmarks.pt"
 SUPPORTED_INPUT = ("xray", "lumbar", "lateral")
 LUMBAR_LEVELS = ("L1", "L2", "L3", "L4", "L5")
+# HRNet places every level on every film. A level counts as visible when the mean
+# of its four corner heatmap peaks reaches this (docs/partial-segmentation.md).
+HRNET_VISIBLE_PEAK = 0.25
 
-# Which model reads which structure. The vertebral corners have two sources --
-# the U-Net's masks, or HRNet's regressed landmarks -- and the caller picks; the
-# femoral heads and the S1 endplate each have one. Every response records the
-# choice under `qc.models`, so a stored measurement says what produced it.
+# Which model reads which structure. Every response records them under
+# `qc.models`, so a stored measurement says what produced it.
 MODEL_CHOICES = {
-    "vertebrae": ("unet", "hrnet"),
+    "vertebrae": ("hrnet",),
     "femoral": ("unet",),
     "s1": ("keypointrcnn",),
 }
@@ -166,7 +167,7 @@ def _letterbox(image: np.ndarray) -> tuple[np.ndarray, LetterboxTransform]:
 
 
 ONNX_DIRECTORY = Path(__file__).resolve().parent.parent / "onnx"
-MODEL_NAMES = {"s1": "S1 detector", "vertebra": "vertebra model",
+MODEL_NAMES = {"s1": "S1 detector",
                "femoral": "femoral-head model", "hrnet": "HRNet landmark model",
                "cervical_detr": "cervical detector",
                "cervical_anatomical_hrnet": "anatomical cervical landmarks",
@@ -194,7 +195,8 @@ def session_options(policy):
 def _load_model(kind, policy):
     if kind not in MODEL_NAMES:
         raise ValueError(f"unknown model kind: {kind}")
-    path = ONNX_DIRECTORY / f"{kind}.onnx"
+    # A fine-tuned graph the person activated replaces the bundled one (model_overrides.py).
+    path = model_overrides.directory(kind, ONNX_DIRECTORY) / f"{kind}.onnx"
     if not path.is_file():
         raise FileNotFoundError(f"Missing ONNX model: {path}. Run python tools/export_onnx.py before starting the development app.")
     _, low_memory, adapter = policy
@@ -288,10 +290,9 @@ def release_models():
     gc.collect()
 
 
-# The ONNX graph(s) behind each model id, for `qc.model_versions`. A key is the id alone or (structure, id): the
-# U-Net reads vertebrae and femoral heads with two different graphs, so its slot decides.
+# The ONNX graph(s) behind each model id, for `qc.model_versions`. A key is the id alone or (structure, id): an
+# older result may name "unet" for its vertebrae too, and that graph is no longer shipped.
 _GRAPHS_BY_MODEL = {
-    ("vertebrae", "unet"): ("vertebra",),
     ("femoral", "unet"): ("femoral",),
     "keypointrcnn": ("s1",),
     "hrnet": ("hrnet",),
@@ -305,7 +306,7 @@ _GRAPHS_BY_MODEL = {
 def _graph_version(kind):
     """The export's onnx_sha256 from its sidecar, or None. Reads the metadata only; no graph is loaded."""
     try:
-        digest = json.loads((ONNX_DIRECTORY / f"{kind}.json").read_text())["onnx_sha256"]
+        digest = json.loads((model_overrides.directory(kind, ONNX_DIRECTORY) / f"{kind}.json").read_text())["onnx_sha256"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return digest if isinstance(digest, str) and digest else None
@@ -483,21 +484,15 @@ def _restore_femoral_mask(probability, transform, shape):
     return mask
 
 
-def _read_frame(letterboxed, choice, femoral_image):
+def _read_frame(letterboxed, femoral_image):
     value = _segmentation_input(letterboxed)
     s1_confidence, s1_points = _infer("s1", lambda session: _detect(session, letterboxed),
                                     "Detecting the S1 endplate")
     femoral = _femoral_probabilities(femoral_image)
-    # Retain U-Net presence evidence even when HRNet supplies the corners.
-    vertebra_labels = _infer("vertebra",
-        lambda session: session.run(None, {"image": value})[0][0].argmax(0).astype(np.uint8),
-        "Segmenting visible vertebrae")
-    hrnet_points = None
-    if choice["vertebrae"] == "hrnet":
-        hrnet_points = _infer("hrnet",
-            lambda session: session.run(None, {"image": value})[0][0].astype(np.float64),
-            "Locating vertebral corners with HRNet")
-    return {"vertebra_labels": vertebra_labels, "hrnet_points": hrnet_points,
+    hrnet_points, hrnet_peaks = _infer("hrnet",
+        lambda session: [output[0].astype(np.float64) for output in session.run(None, {"image": value})],
+        "Locating vertebral corners with HRNet")
+    return {"hrnet_points": hrnet_points, "hrnet_peaks": hrnet_peaks,
             "femoral": femoral, "s1": s1_points, "s1_confidence": s1_confidence}
 
 
@@ -577,13 +572,13 @@ def spinopelvic_prediction(
                    "confidence": None, "cost": None, "candidates": 0}
     window = located["window"]
     canvas, transform = framing.prepare_crop(raw, window)
-    frame = _read_frame(canvas, choice, raw[window[1]:window[3], window[0]:window[2]])
+    frame = _read_frame(canvas, raw[window[1]:window[3], window[0]:window[2]])
     if _source_s1(frame, transform) is None and not located.get("whole_film_won"):
         runtime.report("framing", "Checking the visible film after an incomplete crop")
         # A search crop without its anchor must not hide other visible levels.
         window = framing.fallback_window(raw)
         canvas, transform = framing.prepare_crop(raw, window)
-        frame = _read_frame(canvas, choice, raw[window[1]:window[3], window[0]:window[2]])
+        frame = _read_frame(canvas, raw[window[1]:window[3], window[0]:window[2]])
         fallback = True
 
     # After a search, one reframe from the full-resolution detection, accepted
@@ -597,7 +592,7 @@ def spinopelvic_prediction(
     if proposed is not None and proposed != window and framing.accept_reframe(window, proposed):
         runtime.report("framing", "Refining the selected spine region")
         canvas, transform = framing.prepare_crop(raw, proposed)
-        candidate = _read_frame(canvas, choice, raw[proposed[1]:proposed[3], proposed[0]:proposed[2]])
+        candidate = _read_frame(canvas, raw[proposed[1]:proposed[3], proposed[0]:proposed[2]])
         if _source_s1(candidate, transform) is not None:
             window, frame, reframed = proposed, candidate, True
         else:
@@ -605,42 +600,22 @@ def spinopelvic_prediction(
 
     runtime.report("landmarks", "Extracting available vertebral endplates")
     model_values = {level: index for index, level in enumerate(LUMBAR_LEVELS, start=1)}
-    def visible_levels(candidate, candidate_transform):
-        anchor = _source_s1(candidate, candidate_transform)
-        # Without S1 retain image-coordinate ordering, explicitly unconfirmed.
-        anterior = candidate["s1"][0]-candidate["s1"][1] if anchor is not None else np.array([-1., 0.])
-        inner = candidate_transform.inner
-        labels = np.zeros_like(candidate["vertebra_labels"])
-        region = np.s_[inner.top:inner.top + inner.resized_height,
-                       inner.left:inner.left + inner.resized_width]
-        labels[region] = candidate["vertebra_labels"][region]
-        return labels, landmarks.corners_from_label_map(labels, model_values, anterior), anchor
-
-    labels, present, s1_source = visible_levels(frame, transform)
+    corners = _visible_levels(frame, transform, raw.shape)
     empty_crop_fallback = False
     whole_window = framing.fallback_window(raw)
-    if not present and tuple(window) != tuple(whole_window):
-        runtime.report("framing", "No lumbar bodies in the selected crop; checking the visible film")
+    # One level is as likely a stray as a spine, so the visible film is checked then too.
+    if len(corners) <= 1 and tuple(window) != tuple(whole_window):
+        runtime.report("framing", "Too few lumbar bodies in the selected crop; checking the visible film")
         whole_canvas, whole_transform = framing.prepare_crop(raw, whole_window)
-        whole_frame = _read_frame(whole_canvas, choice,
-                                 raw[whole_window[1]:whole_window[3], whole_window[0]:whole_window[2]])
-        whole_labels, whole_present, whole_s1 = visible_levels(whole_frame, whole_transform)
-        if whole_present:
+        whole_frame = _read_frame(whole_canvas,
+                                  raw[whole_window[1]:whole_window[3], whole_window[0]:whole_window[2]])
+        whole_corners = _visible_levels(whole_frame, whole_transform, raw.shape)
+        if len(whole_corners) > len(corners):
             canvas, transform, frame = whole_canvas, whole_transform, whole_frame
-            window, labels, present, s1_source = whole_window, whole_labels, whole_present, whole_s1
+            window, corners = whole_window, whole_corners
             fallback, reframed, empty_crop_fallback = True, False, True
-    if choice["vertebrae"] == "unet":
-        corners = present
-        label_map = labels
-    else:
-        corners = {}
-        for slot, (level, corner) in enumerate(HRNET_LANDMARKS):
-            if level in present:
-                corners.setdefault(level, {})[corner] = frame["hrnet_points"][slot]
-        # Invalid/off-film regressions cannot become border-clipped fake bodies.
-        corners = {level: quad for level, quad in corners.items()
-                   if _usable_quad(quad, transform, raw.shape)}
-        label_map = landmarks.label_map_from_corners(corners, model_values, canvas.shape)
+    s1_source = _source_s1(frame, transform)
+    label_map = landmarks.label_map_from_corners(corners, model_values, canvas.shape)
     common_labels = np.where(label_map > 0, label_map + int(VertebraLabel.L1) - 1, 0).astype(np.uint8)
 
     corners_source = {
@@ -648,17 +623,13 @@ def spinopelvic_prediction(
                 for name, point in quad.items()}
         for level, quad in corners.items()
     }
-    contract = landmarks.to_contract(corners_source)
-    if choice["vertebrae"] == "unet" and s1_source is None:
-        for body in contract.values():
-            body["anterior_confirmed"] = False
     return {
         "image": image,
         "mask": transform.restore_mask(common_labels, raw.shape),
         "femoral_mask": _restore_femoral_mask(frame["femoral"], transform, raw.shape),
         "landmarks": {
             "S1": {"superior": None if s1_source is None else s1_source.tolist()},
-            "vertebrae": contract,
+            "vertebrae": landmarks.to_contract(corners_source),
         },
         "models": choice,
         "framing": {
@@ -697,6 +668,18 @@ def _source_s1(frame: dict, transform) -> np.ndarray | None:
     return points
 
 
+def _visible_levels(frame: dict, transform, shape: tuple[int, int]) -> dict[str, dict[str, np.ndarray]]:
+    """HRNet's corners for each level it is confident of, in model-frame pixels."""
+    corners, peaks = {}, {}
+    for slot, (level, corner) in enumerate(HRNET_LANDMARKS):
+        if level in LUMBAR_LEVELS:
+            corners.setdefault(level, {})[corner] = frame["hrnet_points"][slot]
+            peaks.setdefault(level, []).append(frame["hrnet_peaks"][slot])
+    # Invalid/off-film regressions cannot become border-clipped fake bodies.
+    return {level: quad for level, quad in corners.items()
+            if np.mean(peaks[level]) >= HRNET_VISIBLE_PEAK and _usable_quad(quad, transform, shape)}
+
+
 def _usable_quad(quad: dict, transform, shape: tuple[int, int]) -> bool:
     if set(quad) != {"SA", "SP", "IA", "IP"}:
         return False
@@ -714,6 +697,6 @@ def vertebral_body_segmentation(
     view: str | None = "lateral",
     laterality: str | None = None,
 ) -> np.ndarray:
-    """Return the common-label L1-L5 mask from the authoritative U-Net."""
+    """Return the common-label L1-L5 mask, filled from the HRNet corners."""
 
     return spinopelvic_prediction(pixel_array, modality, body_part, view, laterality)["mask"]

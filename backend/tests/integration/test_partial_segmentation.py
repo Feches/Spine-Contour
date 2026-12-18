@@ -11,9 +11,8 @@ from backend.models import models
 from backend.tests.unit.test_partial_prediction import frame
 
 
-@pytest.mark.parametrize('model', ['unet', 'hrnet'])
 @pytest.mark.parametrize('levels,s1', [(['L1'], None), (['L2', 'L4'], [[200, 650], [400, 630]])])
-def test_predict_measure_and_json_round_trip_preserve_partial_results(monkeypatch, model, levels, s1):
+def test_predict_measure_and_json_round_trip_preserve_partial_results(monkeypatch, levels, s1):
     monkeypatch.setattr(framing, 'locate', lambda *args: None)
     monkeypatch.setattr(models, '_read_frame', lambda *args: frame(levels, None if s1 is None else np.array(s1)))
     calibration = {'version': 1, 'status': 'unavailable', 'spacing': None}
@@ -22,13 +21,13 @@ def test_predict_measure_and_json_round_trip_preserve_partial_results(monkeypatc
     Image.fromarray(np.zeros((768, 768), np.uint8)).save(image, format='PNG')
     client = TestClient(server.app)
     response = client.post('/predict', data={'modality': 'xray', 'body_part': 'lumbar',
-                                            'view': 'lateral', 'vertebra_model': model},
+                                            'view': 'lateral', 'vertebra_model': 'hrnet'},
                            files={'file': ('partial.png', image.getvalue(), 'image/png')})
     assert response.status_code == 200, response.text
     result = response.json()
     assert result['calibration'] == calibration
     assert result['qc']['coverage']['partial'] is True
-    assert result['qc']['models']['vertebrae'] == model
+    assert result['qc']['models']['vertebrae'] == 'hrnet'
     assert set(result['geometry']['vertebrae']) == set(levels)
     assert result['geometry']['femoral_circles'] == []
     assert result['measurements']['PI'] is None
@@ -48,8 +47,6 @@ def test_predict_measure_and_json_round_trip_preserve_partial_results(monkeypatc
         assert updated['measurements']['LL'][f'{first}-S1'] != result['measurements']['LL'][f'{first}-S1']
     else:
         assert all(v is None for v in updated['measurements']['LL'].values())
-        if model == 'unet':
-            assert updated['geometry']['vertebrae'][first]['anterior_confirmed'] is False
 
 
 def test_empty_prediction_still_returns_a_clear_error(monkeypatch):
