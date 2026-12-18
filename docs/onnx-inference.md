@@ -23,14 +23,15 @@ Missing anatomy remains absent, and dependent measurements remain null.
 
 ## Runtime and resource policy
 
-All four original models are exported as float32 ONNX graphs at the trained 768-square
+The original models are exported as float32 ONNX graphs at the trained 768-square
 resolution. There is no quantization or retraining. S1's exported graph keeps only
 the highest-scoring box after the unchanged box scoring/NMS stage, before its
 keypoint head. The original application also consumed only that box; tests compare
 against the original five-box checkpoint path. Empty detections are supported.
 
 HRNet includes the original subpixel heatmap decoder, without a new half-pixel
-offset. Its vertebral presence evidence still comes from the U-Net. Input
+offset. Its second output, `peaks`, is the height of each landmark's heatmap peak, which
+decides the visible levels ([partial segmentation](partial-segmentation.md)). Input
 normalization, output coordinate restoration and geometry calculations are preserved.
 
 ONNX Runtime uses sequential graph execution, optimized graphs, no idle thread

@@ -7,7 +7,7 @@ from backend.models import models
 from backend.models.training import load_checkpoint, decode_heatmaps
 
 
-@pytest.mark.parametrize('kind', ['s1', 'vertebra', 'femoral', 'hrnet'])
+@pytest.mark.parametrize('kind', ['s1', 'femoral', 'hrnet'])
 def test_converted_models_match_checkpoints_on_empty_and_varied_inputs(kind):
     torch.set_num_threads(2)
     reference = load_checkpoint(kind, 'cpu')
@@ -25,19 +25,19 @@ def test_converted_models_match_checkpoints_on_empty_and_varied_inputs(kind):
                 # production has always consumed only its highest-score result.
                 expected = [output['scores'][:1].numpy(), output['keypoints'][:1].numpy()]
             elif kind == 'hrnet':
-                expected = [decode_heatmaps(output, reference.heatmap_stride).numpy()]
+                expected = [decode_heatmaps(output, reference.heatmap_stride).numpy(), output.flatten(2).amax(2).numpy()]
             else:
                 expected = [output.numpy()]
         actual = session.run(None, {'image': value})
+        assert len(actual) == len(expected)
         for before, after in zip(expected, actual):
-            if kind == 'hrnet':
+            if kind == 'hrnet' and after.ndim == 3:
                 from backend.model_export_checks import check_landmark_coordinates
                 check_landmark_coordinates(after, before, output.numpy(), empty_input=not bool(image.any()))
             else:
                 np.testing.assert_allclose(after, before, rtol=2e-3, atol=2e-3)
-        if kind in ('vertebra', 'femoral'):
-            before = expected[0].argmax(1) if kind == 'vertebra' else expected[0] >= 0
-            after = actual[0].argmax(1) if kind == 'vertebra' else actual[0] >= 0
+        if kind == 'femoral':
+            before, after = expected[0] >= 0, actual[0] >= 0
             # Float32 kernels may flip a near-tied boundary pixel, never a region.
             assert np.mean(before == after) > .9999
     models.release_models()
