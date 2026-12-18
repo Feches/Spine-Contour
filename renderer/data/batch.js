@@ -15,6 +15,7 @@ import { inferenceView, unsupportedViewReason } from './inference-view.js';
 // (Plan 2026-12-12 Task 6) levels.js imports neither this module nor data/status.js. data/status.js is never imported
 // here: it imports isQueued from this module, and the import would form a cycle.
 import { rowName } from './levels.js';
+import { isHandEmpty } from './predictions.js';
 
 // The toast's naming rule, as data/pairing.js applies it: up to five names, then an ellipsis.
 const NAME_CAP = 5;
@@ -31,32 +32,40 @@ export const COUNTING_TEXT = 'Counting hand-edited films\u2026';
 // What the segment button runs and says (spec 7.3). `visible` is the Find tab's rows after the
 // search and the two filters, in table order; `selected` is state.paramSelected; `running` is
 // state.running. Real, visible rows without results or with a failed attempt can be run; "ticked" means ticked AND
-// visible (HANDOFF decision 38). A single run in flight disables the button whatever the rows say.
+// visible (HANDOFF decision 38). A single run in flight disables the button whatever the rows say. (Issue #81, the
+// owner's report of 2026-12-18) A Hand-placed film saved with nothing placed is never run, ticked or not, even while
+// it still carries the failure it was opened with: a person decided it has nothing to segment. The note counts those
+// films apart from the segmented ones, and Re-segment (planResegment) is how a person asks the model to try again.
 export function planBatch({ visible, selected, running }) {
   const real = (visible ?? []).filter((study) => study.source === 'real');
   const chosen = selectedVisible(real, selected);
   const pool = chosen.length > 0 ? chosen : real;
-  const unsegmented = pool.filter((study) => !isSegmented(study) || study.processingError);
+  const hand = pool.filter(isHandEmpty).length;
+  const unsegmented = pool.filter((study) => (!isSegmented(study) || study.processingError) && !isHandEmpty(study));
   const supported = unsegmented.filter((study) => inferenceView(study.view) && !regionRunReason(study));
   const unconfirmed = unsegmented.filter(study => inferenceView(study.view) && regionRunReason(study)).length;
   const unsupported = unsegmented.length - supported.length - unconfirmed;
   const ids = supported.map((study) => study.id);
-  const already = pool.length - unsegmented.length;
+  const already = pool.length - unsegmented.length - hand;
+  // The films not run, by kind: '2 already segmented · 1 hand-placed', or null when there are none.
+  const handled = [already ? `${already} already segmented` : null, hand ? `${hand} hand-placed` : null]
+    .filter(Boolean).join(SEP) || null;
+  const settled = hand === 0 ? 'segmented' : already === 0 ? 'hand-placed' : 'segmented or hand-placed';
   const label = chosen.length > 0 ? `Segment ${ids.length} selected` : `Segment ${ids.length} unsegmented`;
   let note = null;
   if (running) {
     note = WAIT_FOR_RUN;
   } else if (chosen.length > 0) {
-    if (ids.length === 0) note = 'All selected studies are segmented';
-    else if (already > 0) note = `${already} already segmented`;
+    if (ids.length === 0) note = `All selected studies are ${settled}`;
+    else note = handled;
   } else if (ids.length === 0) {
-    note = real.length === 0 ? 'Nothing to segment' : 'All visible studies are segmented';
+    note = real.length === 0 ? 'Nothing to segment' : `All visible studies are ${settled}`;
   }
   if (unsupported && !running) {
     note = `${unsupported} unsupported ${unsupported === 1 ? 'view' : 'views'} excluded — choose a lateral view`;
-    if (already) note += ` · ${already} already segmented`;
+    if (handled) note += `${SEP}${handled}`;
   }
-  if (unconfirmed && !running) note = `${note && (unsupported || already) ? `${note} · ` : ''}${unconfirmed} films excluded — choose their anterior image side`;
+  if (unconfirmed && !running) note = `${note && (unsupported || handled) ? `${note} · ` : ''}${unconfirmed} films excluded — choose their anterior image side`;
   return { ids, label, note, enabled: ids.length > 0 && !running };
 }
 

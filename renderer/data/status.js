@@ -16,7 +16,7 @@
 import { piResidual, RESIDUAL_LIMIT } from './measurements.js';
 import { studyRegion } from './cervical.js';
 import { isQueued } from './batch.js';
-import { isHandPlaced } from './predictions.js';
+import { isHandPlaced, isHandEmpty } from './predictions.js';
 import { rowName } from './levels.js';
 
 export { RESIDUAL_LIMIT };
@@ -139,7 +139,7 @@ export function deriveStatus(study) {
   if (!study) return 'unseg';
   // (Issue #81) A film a person saved from the level editor with nothing placed -- no level of it can be -- has been
   // dealt with by hand. It outranks the failure it may still carry; a later run's failure clears the mark.
-  if (study.measurements == null && study.source === 'real' && study.handEmpty === true) return 'hand';
+  if (isHandEmpty(study)) return 'hand';
   if (study.processingError) return 'fail';
   if (study.measurements == null) return 'unseg';
   if (isReviewed(study)) return 'ok';

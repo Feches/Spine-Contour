@@ -100,6 +100,59 @@ test('batch excludes unsupported views without falling back from an unsupported 
   assert.match(selected.note, /1 unsupported view excluded/);
 });
 
+// (Issue #81, 2026-12-18 owner's report) A film saved from the level editor with nothing placed reads Hand-placed:
+// a person decided it has nothing to segment. The segment button leaves it alone, whether or not it still carries
+// the failure it was opened with; Re-segment is how a person asks the model to try it again.
+const handEmpty = (id, overrides = {}) => film(id, { handEmpty: true, ...overrides });
+
+test('planBatch with nothing ticked skips a Hand-placed film saved with nothing placed, failed or never run', () => {
+  const visible = [film('SP-1'), handEmpty('SP-2'), handEmpty('SP-3', { processingError: 'No usable anatomy.' }), film('SP-4')];
+  assert.deepEqual(planBatch({ visible, selected: [], running: null }),
+    { ids: ['SP-1', 'SP-4'], label: 'Segment 2 unsegmented', note: null, enabled: true });
+});
+
+test('planBatch with nothing ticked and nothing left but segmented and Hand-placed films says so', () => {
+  assert.deepEqual(planBatch({ visible: [segmented('SP-1'), handEmpty('SP-2')], selected: [], running: null }),
+    { ids: [], label: 'Segment 0 unsegmented', note: 'All visible studies are segmented or hand-placed', enabled: false });
+  assert.deepEqual(planBatch({ visible: [handEmpty('SP-2'), handEmpty('SP-3', { processingError: 'x' })], selected: [], running: null }),
+    { ids: [], label: 'Segment 0 unsegmented', note: 'All visible studies are hand-placed', enabled: false });
+});
+
+test('planBatch with ticked rows runs the unsegmented ones and notes the segmented and Hand-placed ones apart', () => {
+  const visible = [film('SP-1'), segmented('SP-2'), handEmpty('SP-3', { processingError: 'x' }), handEmpty('SP-4')];
+  assert.deepEqual(planBatch({ visible, selected: ['SP-1', 'SP-2', 'SP-3', 'SP-4'], running: null }),
+    { ids: ['SP-1'], label: 'Segment 1 selected', note: '1 already segmented · 2 hand-placed', enabled: true });
+  assert.deepEqual(planBatch({ visible, selected: ['SP-1', 'SP-4'], running: null }),
+    { ids: ['SP-1'], label: 'Segment 1 selected', note: '1 hand-placed', enabled: true });
+});
+
+test('planBatch with only Hand-placed or segmented rows ticked is disabled and names both', () => {
+  const visible = [film('SP-1'), segmented('SP-2'), handEmpty('SP-3')];
+  assert.deepEqual(planBatch({ visible, selected: ['SP-3'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: 'All selected studies are hand-placed', enabled: false });
+  assert.deepEqual(planBatch({ visible, selected: ['SP-2', 'SP-3'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: 'All selected studies are segmented or hand-placed', enabled: false });
+});
+
+test('planBatch offers a film again once a later failed run has cleared its Hand-placed mark', () => {
+  const cleared = handEmpty('SP-1', { handEmpty: false, processingError: 'No usable anatomy.' });
+  assert.deepEqual(planBatch({ visible: [cleared], selected: [], running: null }).ids, ['SP-1']);
+});
+
+test('planBatch never counts a Hand-placed film in an unsupported view among the unsupported views', () => {
+  const plan = planBatch({ visible: [film('SP-1'), handEmpty('SP-2', { view: 'AP' })], selected: [], running: null });
+  assert.deepEqual(plan.ids, ['SP-1']);
+  assert.equal(plan.note, null);
+  const ticked = planBatch({ visible: [film('SP-1', { view: 'AP' }), handEmpty('SP-2')], selected: ['SP-1', 'SP-2'], running: null });
+  assert.deepEqual(ticked.ids, []);
+  assert.equal(ticked.note, '1 unsupported view excluded — choose a lateral view · 1 hand-placed');
+});
+
+test('planResegment still offers a ticked Hand-placed film, the way to ask the model to try it again', () => {
+  const visible = [handEmpty('SP-1', { processingError: 'x' }), segmented('SP-2')];
+  assert.deepEqual(planResegment({ visible, selected: ['SP-1'], running: null }).ids, ['SP-1']);
+});
+
 // (2026-10-19) An Unknown view is the backend's to classify during the run, so the planner offers the
 // film and counts it nowhere among the unsupported views.
 test('planBatch offers a film whose view is unknown and never counts it unsupported', () => {
