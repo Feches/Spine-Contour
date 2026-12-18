@@ -185,8 +185,11 @@ test('one edited head survives save/load and CSV without pelvic angles or lost d
   assert.deepEqual(discRows(saved), discRows(original));
   const row = csvRow(toCsv([saved]));
   for (const [key, value] of Object.entries(row)) {
-    if (/^(PI|PT|L1PA|PI-LL) /.test(key)) assert.equal(value, '');
+    if (/^(PI|PT|L1PA|PI-LL)\b/.test(key) && !key.endsWith(' estimated')) assert.equal(value, '', key);
   }
+  // (Issue #93) The remaining head gives estimates, in columns of their own.
+  for (const key of ['PI estimated', 'PT estimated', 'L1PA estimated']) assert.notEqual(row[key], '', key);
+  assert.equal(row['Estimated from'], 'one femoral head');
   assert.equal(saved.qc.manual_edits.femoral, true);
   assert.equal(deriveStatus(saved), 'rev');
 });

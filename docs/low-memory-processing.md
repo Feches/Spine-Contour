@@ -49,7 +49,7 @@ process, with no new renderer network permission or npm runtime dependency.
 - Cache ownership tests verify only one model remains alive before the next loads,
   while S1 is reused across search windows. Incompatible session settings are never reused.
 - API tests compare standard JSON predictions against both streaming modes on partial
-  anatomy, for U-Net and HRNet, including absent femoral heads and null measurements.
+  anatomy, including absent femoral heads and null measurements.
 - Transport tests cover fragmented UTF-8, heartbeats exceeding an idle deadline in
   total elapsed time, cancellation, stream errors/truncation and an unresponsive worker.
 - Real-file CPU comparisons can be reproduced on macOS/Linux with

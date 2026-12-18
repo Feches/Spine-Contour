@@ -17,13 +17,12 @@ def upload():
     return {'file': ('partial.png', image.getvalue(), 'image/png')}
 
 
-@pytest.mark.parametrize('model', ['unet', 'hrnet'])
 @pytest.mark.parametrize('localizer', [True, False])
-def test_stream_matches_legacy_prediction_for_partial_anatomy_in_both_modes(monkeypatch, model, localizer):
+def test_stream_matches_legacy_prediction_for_partial_anatomy_in_both_modes(monkeypatch, localizer):
     monkeypatch.setattr(framing, 'locate', lambda *args: None)
     monkeypatch.setattr(models, '_read_frame', lambda *args: frame(['L1']))
     monkeypatch.setattr(server, 'calibration_from_payload', lambda *args, **kwargs: {'status': 'unavailable'})
-    data = {'modality': 'xray', 'body_part': 'lumbar', 'view': 'lateral', 'vertebra_model': model,
+    data = {'modality': 'xray', 'body_part': 'lumbar', 'view': 'lateral', 'vertebra_model': 'hrnet',
             'crop_localizer': str(localizer).lower()}
     client = TestClient(server.app)
     standard = client.post('/predict', data=data, files=upload()).json()

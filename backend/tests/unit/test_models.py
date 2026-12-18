@@ -67,8 +67,10 @@ def test_model_choice_fills_defaults_and_names_every_structure():
 
 
 def test_model_choice_rejects_what_is_not_offered():
-    with pytest.raises(ValueError, match="available: unet, hrnet"):
+    with pytest.raises(ValueError, match="available: hrnet"):
         resolve_models({"vertebrae": "resnet"})
+    with pytest.raises(ValueError, match="available: hrnet"):
+        resolve_models({"vertebrae": "unet"})
     with pytest.raises(ValueError, match="Unknown model slot"):
         resolve_models({"disc": "unet"})
     with pytest.raises(ValueError, match="available: keypointrcnn"):

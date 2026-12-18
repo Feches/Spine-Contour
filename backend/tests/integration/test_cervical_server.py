@@ -152,7 +152,7 @@ def test_cervical_models_are_opt_in_and_lumbar_models_unchanged():
         "vertebrae": ["cervical_anatomical_hrnet"], "femoral": [], "s1": [],
     }
     assert client.get("/models").json() == {
-        "vertebrae": ["unet", "hrnet"], "femoral": ["unet"], "s1": ["keypointrcnn"],
+        "vertebrae": ["hrnet"], "femoral": ["unet"], "s1": ["keypointrcnn"],
     }
     assert client.get("/models?body_part=thoracic").status_code == 422
 

@@ -2,7 +2,7 @@ import { el } from '../dom.js';
 import { setState } from '../store.js';
 import { openExternal } from '../api.js';
 import { showToast } from './toast.js';
-import { DEFAULT_MODELS, VERTEBRA_MODELS, modelLabel } from '../data/models.js';
+import { DEFAULT_MODELS, modelLabel } from '../data/models.js';
 import { studyName } from '../data/labels.js';
 import { sidebarText } from '../data/batch.js';
 import { VERSION_LABEL } from '../data/version.js';
@@ -27,18 +27,10 @@ const ICONS = {
 
 function modelsBlock(state) {
   const choice = state.models || DEFAULT_MODELS;
-  const vertebraChoice = el('div', { class: 'model-choice', role: 'group', 'aria-label': 'L1 to L5 model' },
-    ...VERTEBRA_MODELS.map((model) => el('button', {
-      type: 'button',
-      class: 'model-choice-btn',
-      disabled: Boolean(state.running || state.batch),
-      'aria-pressed': choice.vertebrae === model.id ? 'true' : 'false',
-      onClick: () => setState((current) => ({ models: { ...current.models, vertebrae: model.id } })),
-    }, model.label)));
   const fixed = (label) => el('span', { class: 'model-fixed' }, label);
   return el('div', { class: 'sidebar-models' },
     el('div', { class: 'eyebrow' }, 'MODELS'),
-    el('div', { class: 'sidebar-models-row' }, el('div', { class: 'sidebar-models-label' }, 'L1–L5'), vertebraChoice),
+    el('div', { class: 'sidebar-models-row' }, el('div', { class: 'sidebar-models-label' }, 'L1–L5'), fixed(modelLabel('vertebrae', choice.vertebrae) ?? '—')),
     el('div', { class: 'sidebar-models-row' }, el('div', { class: 'sidebar-models-label' }, 'FEMORAL HEADS'), fixed(modelLabel('femoral', choice.femoral) ?? '—')),
     el('div', { class: 'sidebar-models-row' }, el('div', { class: 'sidebar-models-label' }, 'S1 ENDPLATE'), fixed(modelLabel('s1', choice.s1) ?? '—')),
   );

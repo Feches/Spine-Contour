@@ -69,17 +69,16 @@ def test_tiny_images_do_not_fail(shape):
 
 
 @pytest.mark.parametrize('localizer', [True, False])
-@pytest.mark.parametrize('model', ['unet', 'hrnet'])
-def test_cleanup_precedes_search_and_preserves_source_coordinates_and_partial_results(monkeypatch, localizer, model):
+def test_cleanup_precedes_search_and_preserves_source_coordinates_and_partial_results(monkeypatch, localizer):
     image = screenshot()
     searched = []
     monkeypatch.setattr(framing, 'locate', lambda pixels, *_: searched.append(pixels.copy()))
     monkeypatch.setattr(models, '_read_frame', lambda *_: frame(['L1']))
     with runtime.session(runtime.parse_options(crop_localizer=localizer)):
-        reference = models.spinopelvic_prediction(image[:-22], models={'vertebrae': model})
+        reference = models.spinopelvic_prediction(image[:-22])
     events = []
     with runtime.session(runtime.parse_options(crop_localizer=localizer, toolbar_removal=True), events.append):
-        result = models.spinopelvic_prediction(image, models={'vertebrae': model})
+        result = models.spinopelvic_prediction(image)
     for key in ('image', 'mask', 'femoral_mask'):
         np.testing.assert_array_equal(result[key], reference[key])
     assert result['landmarks'] == reference['landmarks']

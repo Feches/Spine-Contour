@@ -248,21 +248,16 @@ the CPU. See [GPU processing](docs/gpu-processing.md).
 <summary><b>Models</b></summary>
 
 Three structures are read from a lateral film — the L1–L5 vertebral bodies, the S1 endplate, and the femoral heads —
-and **Settings** in the sidebar shows which model reads each. The femoral heads and the S1 endplate each have one. The
-vertebral bodies have two, and the choice applies to the next run:
+and **Settings** in the sidebar shows which model reads each. HRNet places the corners of the vertebral bodies. It
+places every level even on a cropped film, so a level is kept only when the model is confident enough of its corners
+([how](docs/partial-segmentation.md)). Invalid or off-film quadrilaterals are omitted.
 
-- **U-Net** segments each body and reads its corners off the mask.
-- **HRNet** regresses each corner directly. It can place a corner where a mask has no pixels. Because it predicts every
-  level even on a cropped film, a U-Net mask checks which levels have body evidence before their HRNet corners are
-  retained. Invalid or off-film quadrilaterals are omitted.
-
-Each study's Analysis header names the model that produced the numbers on screen, and the saved result records it, so a
-library measured with both can still be told apart.
+Each study's Analysis header names the model that produced the numbers on screen, and the saved result records it.
+Results read by the vertebral U-Net of earlier versions keep their U-Net label.
 
 The trained models run locally through **ONNX Runtime** with float32 weights; no quantization is applied. The region
 detector, the HRNet landmark model, the S1 detector and the anatomical cervical HRNet carry fine-tuned weights, and the
-anatomical cervical HRNet also reads the neck on full-spine films. The U-Net vertebral model and the femoral U-Net keep their original
-weights.
+anatomical cervical HRNet also reads the neck on full-spine films. The femoral U-Net keeps its original weights.
 
 **Settings → Processing → Crop localizer** is On by default. For **lumbar-only images** already framed around the
 anatomy, turn it Off to skip the crop search and process the supplied image once; S1, vertebrae and femoral heads are
@@ -289,9 +284,9 @@ that level and S1; PI/PT need S1 and the hip axis; L1PA also needs L1. A rejecte
 femoral fit leaves independent spine measurements available. Missing inputs display
 `—` and export as empty cells, including paired changes.
 
-Disc heights require both facing endplates and a valid image scale. If S1 is absent,
-U-Net cannot establish anterior/posterior orientation: the midpoint height can still
-be measured for a detected adjacent pair, while anterior/posterior heights stay blank.
+Disc heights require both facing endplates and a valid image scale. On a saved
+result from the earlier vertebral U-Net without S1, anterior/posterior orientation is unknown: the midpoint height can
+still be measured, while anterior/posterior heights stay blank.
 The detector can still misidentify levels or miss visible anatomy; review the result.
 An image with no usable landmarks still reports an error. See [partial segmentation](docs/partial-segmentation.md).
 

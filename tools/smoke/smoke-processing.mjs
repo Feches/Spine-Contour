@@ -76,7 +76,7 @@ try {
   await until("import('./renderer/store.js').then(m=>!m.getState().batch&&!m.getState().running)", 20 * 60 * 1000);
   check('all real examples complete in low-memory mode', await cdp.evaluate("import('./renderer/store.js').then(m=>m.getState().studies.every(s=>s.measurements&&s.qc.processing.mode==='low-memory'&&s.qc.processing.search_batch===1))"));
   check('missing femoral heads remain valid partial results', await cdp.evaluate("import('./renderer/store.js').then(m=>m.getState().studies.some(s=>s.geometry.femoral_circles.length===0&&s.measurements.PI===null))"));
-  check('real model and calibration stages were delivered', await cdp.evaluate("['search','femoral','vertebra','measuring','calibration','ocr','saving'].every(stage=>window.processingEvents.some(e=>e.stage===stage))"));
+  check('real model and calibration stages were delivered', await cdp.evaluate("['search','femoral','hrnet','measuring','calibration','ocr','saving'].every(stage=>window.processingEvents.some(e=>e.stage===stage))"));
   const saved = await cdp.evaluate("window.spineContour.loadStudies()");
   check('completed measurements survive disk serialization', saved.studies.filter(s=>/^SP-997/.test(s.id)).length===files.length&&saved.studies.filter(s=>/^SP-997/.test(s.id)).every(s=>s.measurements&&s.qc.processing.mode==='low-memory'));
   const original = await cdp.evaluate("import('./renderer/store.js').then(m=>JSON.stringify(m.getState().studies[0].measurements))");

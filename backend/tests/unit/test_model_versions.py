@@ -11,16 +11,16 @@ def write(directory, kind, digest):
 
 def test_each_structure_reports_its_graphs_hash_and_a_missing_file_is_none(monkeypatch, tmp_path):
     monkeypatch.setattr(models, "ONNX_DIRECTORY", tmp_path)
-    write(tmp_path, "vertebra", "ab")
-    assert models.model_versions({"vertebrae": "unet", "s1": "keypointrcnn"}) == {"vertebrae": "ab", "s1": None}
+    write(tmp_path, "hrnet", "ab")
+    assert models.model_versions({"vertebrae": "hrnet", "s1": "keypointrcnn"}) == {"vertebrae": "ab", "s1": None}
 
 
-def test_the_unet_is_a_different_graph_for_vertebrae_and_femoral_heads(monkeypatch, tmp_path):
+def test_the_unet_names_the_femoral_graph_and_never_stands_for_the_vertebrae(monkeypatch, tmp_path):
     monkeypatch.setattr(models, "ONNX_DIRECTORY", tmp_path)
-    for kind, digest in (("vertebra", "v1"), ("femoral", "f1"), ("s1", "s1h")):
+    for kind, digest in (("hrnet", "h1"), ("femoral", "f1"), ("s1", "s1h")):
         write(tmp_path, kind, digest)
     assert models.model_versions({"vertebrae": "unet", "femoral": "unet", "s1": "keypointrcnn"}) == {
-        "vertebrae": "v1", "femoral": "f1", "s1": "s1h"}
+        "vertebrae": None, "femoral": "f1", "s1": "s1h"}
 
 
 def test_every_landmark_graph_maps_to_its_own_metadata(monkeypatch, tmp_path):
