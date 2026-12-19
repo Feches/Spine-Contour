@@ -174,6 +174,9 @@ function check(name, ok, detail) {
 const cdp = await connect();
 const ev = (source) => cdp.evaluate(source);
 const js = (value) => JSON.stringify(value);
+// (2026-12-19) How a toast lists the films already in the library (renderer/data/bundle.js skipSummary): five names, then
+// ' and N more'.
+const inLibraryNames = (list) => (list.length > 5 ? `${list.slice(0, 5).join(', ')} and ${list.length - 5} more` : list.join(', '));
 
 // Polls a page expression until it is truthy; false on timeout (never throws, so later checks still run).
 async function until(expression, timeoutMs = 10000, stepMs = 100) {
@@ -624,7 +627,7 @@ async function phaseB() {
   await setStore(`{ query: '' }`);
 
   const again = await importFrom(bundle);
-  const nothing = `Nothing to import: already in the library: ${names.join(', ')}`;
+  const nothing = `Nothing to import: already in the library: ${inLibraryNames(names)}`;
   check(`b. importBundleFrom again toasts "${nothing}" and shows no prompt`,
     js(again.toasts) === js([nothing]) && again.prompt === null && !(await present(PROMPT)), again);
 
@@ -1800,7 +1803,7 @@ async function phaseF() {
   if (prompt3 !== original) return;
 
   // f4-f6. With the prompt up, each change to it redraws only the bar.
-  const nothing = `Nothing to import: already in the library: ${names.join(', ')}`;
+  const nothing = `Nothing to import: already in the library: ${inLibraryNames(names)}`;
   check('f4. precondition: an observer on .studies-table-host (childList, subtree), the .studies-table node and its first row kept as the baseline',
     await watchQuiet(), null);
   // f4a. A trusted click on each box's label, twice. Unticking Review marks leaves every film already in the library.
@@ -1811,7 +1814,7 @@ async function phaseF() {
       const want = round === 1 ? !start : start;
       const empties = key === 'import-marks' && round === 1;
       const quiet = await quietNow();
-      check(`f4a. a trusted click on the label of ${key} (${round} of 2): a new <input>, ${want ? 'ticked' : 'unticked'} and focused; the prompt ${empties ? 'reads "Nothing to import: already in the library: " and the 24 names, Import disabled' : 'reads the 24 merges, Import enabled'}; the table host untouched`,
+      check(`f4a. a trusted click on the label of ${key} (${round} of 2): a new <input>, ${want ? 'ticked' : 'unticked'} and focused; the prompt ${empties ? 'reads "Nothing to import: already in the library: ", five names and " and 19 more", Import disabled' : 'reads the 24 merges, Import enabled'}; the table host untouched`,
         pressed.acted && pressed.redrawn && pressed.before === !want && pressed.checked === want && pressed.focused
           && pressed.prompt === (empties ? nothing : original) && pressed.importDisabled === empties && untouched(quiet),
         { pressed, quiet });

@@ -2065,8 +2065,9 @@ test('nothingToImportMessage names every film whose bundle levels were refused',
   'Nothing to import: already in the library: a.dcm · 1 without the bundle\'s levels: a.dcm (outside the image)');
   const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(name => ({ fileName: `${name}.dcm`, reason: 'outside the image' }));
   assert.equal(nothingToImportMessage({ add: [], merge: [], flag: [], skip: seven.map(film => ({ fileName: film.fileName, reason: ALREADY })), bundleLevelsRefused: seven }),
-    `Nothing to import: already in the library: ${seven.map(film => film.fileName).join(', ')} · 7 without the bundle's levels: `
-    + seven.map(film => `${film.fileName} (outside the image)`).join(', '), 'uncapped, as the skips are');
+    'Nothing to import: already in the library: a.dcm, b.dcm, c.dcm, d.dcm, e.dcm and 2 more · 7 without the bundle\'s levels: '
+    + seven.map(film => `${film.fileName} (outside the image)`).join(', '),
+    'the refused films are all named; (2026-12-19) the films already in the library name five');
 });
 
 // ---------- flags (study-flags spec 4.7, FL8, FL22) ----------
@@ -2256,12 +2257,39 @@ test('importPromptText counts missing films apart from the other skips and expla
     `Import from b: 1 to merge · 2 missing.${why(2)}`);
 });
 
-test('the toasts name five missing films and then "…"; other reasons still name every film', () => {
+test('the toasts name five missing films and then how many more; other reasons still name every film', () => {
   const skipped = [...missingFilms(7), { fileName: 'x', reason: 'malformed' }, { fileName: 'y', reason: 'malformed' }];
   assert.equal(importMessage({ added: 4, merged: 0, skipped }),
-    'Imported 4 studies, merged 0, skipped 9 (malformed: x, y; missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png, …)');
+    'Imported 4 studies, merged 0, skipped 9 (malformed: x, y; missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png and 2 more)');
   assert.equal(nothingToImportMessage({ add: [], merge: [], flag: [], skip: missingFilms(7), bundleLevelsRefused: [] }),
-    'Nothing to import: missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png, …');
+    'Nothing to import: missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png and 2 more');
+  assert.equal(nothingToImportMessage({ add: [], merge: [], flag: [], skip: missingFilms(6), bundleLevelsRefused: [] }),
+    'Nothing to import: missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png and 1 more');
   assert.equal(nothingToImportMessage({ add: [], merge: [], flag: [], skip: missingFilms(5), bundleLevelsRefused: [] }),
     'Nothing to import: missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png');
+});
+
+// (2026-12-19, the owner's report) Re-importing a bundle into the library it came from skips every film as already in
+// the library: a toast naming all 621 grew off the top of the window. That reason names five too; the reasons a person
+// has to act on still name every film.
+const inLibrary = n => Array.from({ length: n }, (_, i) => ({ fileName: `a${i}.png`, reason: 'already in the library' }));
+
+test('the toasts name five films already in the library and then how many more', () => {
+  assert.equal(nothingToImportMessage({ add: [], merge: [], flag: [], skip: inLibrary(621), bundleLevelsRefused: [] }),
+    'Nothing to import: already in the library: a0.png, a1.png, a2.png, a3.png, a4.png and 616 more');
+  assert.equal(nothingToImportMessage({ add: [], merge: [], flag: [], skip: inLibrary(5), bundleLevelsRefused: [] }),
+    'Nothing to import: already in the library: a0.png, a1.png, a2.png, a3.png, a4.png');
+  const edited = Array.from({ length: 7 }, (_, i) => ({ fileName: `e${i}.png`, reason: 'being edited' }));
+  assert.equal(importMessage({ added: 0, merged: 3, skipped: [...inLibrary(8), ...edited, ...missingFilms(6)] }),
+    'Imported 0 studies, merged 3, skipped 21 (already in the library: a0.png, a1.png, a2.png, a3.png, a4.png and 3 more; '
+    + 'being edited: e0.png, e1.png, e2.png, e3.png, e4.png, e5.png, e6.png; '
+    + 'missing from the bundle folder: m0.png, m1.png, m2.png, m3.png, m4.png and 1 more)');
+});
+
+test('a film whose bundle levels were refused is still named, even when the films already in the library are cut short', () => {
+  const plan = { add: [], merge: [], flag: [], skip: inLibrary(9),
+    bundleLevelsRefused: [{ fileName: 'a7.png', reason: 'outside the image' }] };
+  assert.equal(nothingToImportMessage(plan),
+    'Nothing to import: already in the library: a0.png, a1.png, a2.png, a3.png, a4.png and 4 more'
+    + ' · 1 without the bundle\'s levels: a7.png (outside the image)');
 });

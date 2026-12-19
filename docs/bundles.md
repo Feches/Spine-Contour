@@ -152,8 +152,11 @@ bundle written by a newer Spine Contour than the one importing it with `This bun
 - **A film whose folder is not in the bundle folder** is skipped as `missing from the bundle folder`, not `malformed`.
   It happens when the folder was zipped or copied before the export finished. The prompt counts these apart (`523
   missing`) and says so in a plain sentence ending `Export again to include them.`; the toasts name the first five and
-  then `, …`, where every other reason still names every film. A folder that is there but empty (a zip cut inside
-  one folder) stays `malformed`.
+  then how many more (`… and 518 more`). (2026-12-19) The skips `already in the library` are named the same way: an
+  import into the library a bundle came from skips every film as already there, and naming all 621 ran the toast off
+  the top of the window. Every other reason still names every film: each is a film to check. A folder that is there
+  but empty (a zip cut inside one folder) stays `malformed`. However long, a toast is at most half the window high, so
+  its first line stays in view.
 
 The import button is disabled, like Export, while a run, a batch (Segment or Re-segment), an export or another import
 is in flight, and while studies are not being saved. While an import reads files it reads `Importing…` (S30), and the
@@ -201,8 +204,8 @@ keeps its own stored result. After the counts, when they apply:
   import`, `it could not be merged`, and `its own stored result could not be put back` (see "Limits" below).
 - `· 1 without the bundle's levels: e.dcm (outside the image)`: matched films that took none of the bundle's levels,
   because they fall outside the base image or because the bundle's annotation file is damaged (`its annotation file is
-  damaged`); every one is named, as the skips are, except that the skips under `missing from the bundle folder` name
-  five and then `, …`. Such a film still takes the bundle's comment, mark and flags as the boxes say,
+  damaged`); every one is named, as the skips are, except that the skips under `missing from the bundle folder` and
+  `already in the library` name five and then how many more. Such a film still takes the bundle's comment, mark and flags as the boxes say,
   and is named whatever it ended as, `already in the library` included (the nothing-to-import toast names it too).
 - `· 2 without film (x.dcm, y.dcm)`: those studies came in without a film (see below).
 - `· 1 not added because the library changed (z.dcm); import the bundle again`: a film was added by another route while

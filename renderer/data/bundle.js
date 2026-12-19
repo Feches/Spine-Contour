@@ -713,9 +713,15 @@ export function importPromptText(plan, dir) {
   return text;
 }
 
+// The skip reasons that can number in the hundreds and ask nothing of the person: a toast names five of their films and
+// then how many more. `missing from the bundle folder` (a zip cut short); (2026-12-19, the owner's report) `already in
+// the library`, which is every film when a bundle is imported again into the library it came from: a toast naming all
+// 621 grew off the top of the window. Every other reason is a film to check, and names every film.
+const BULK_REASONS = new Set([ALREADY_IN_LIBRARY, MISSING]);
+
 // 'already in the library: a, b; being edited: c': the skipped names grouped by reason, the known reasons in their
-// order and any other after them. Every reason names every film except `missing from the bundle folder`, which names
-// five and then ', …'.
+// order and any other after them. Every reason names every film except BULK_REASONS, which name five and then
+// ' and N more'.
 function skipSummary(skipped) {
   const byReason = new Map();
   for (const { fileName, reason } of skipped) {
@@ -723,10 +729,10 @@ function skipSummary(skipped) {
     byReason.get(reason).push(fileName);
   }
   const reasons = [...SKIP_REASONS, ...[...byReason.keys()].filter(reason => !SKIP_REASONS.includes(reason))];
-  // Missing films can number in the hundreds (a zip cut short), so five are named; every other reason names every film.
   const named = reason => {
     const names = byReason.get(reason);
-    return reason === MISSING && names.length > LISTED ? `${names.slice(0, LISTED).join(', ')}, …` : names.join(', ');
+    return BULK_REASONS.has(reason) && names.length > LISTED
+      ? `${names.slice(0, LISTED).join(', ')} and ${names.length - LISTED} more` : names.join(', ');
   };
   return reasons.filter(reason => byReason.has(reason)).map(reason => `${reason}: ${named(reason)}`).join('; ');
 }
@@ -748,8 +754,9 @@ const KEPT = { newer: 'the newer level', library: 'this library\'s', bundle: 'th
 
 /**
  * The toast an import ends with (spec §5.8, plan 2026-12-12 Task 9): `Imported 10 studies, merged 2, skipped 3
- * (already in the library: a, b; being edited: c)` (every reason names every film, except `missing from the bundle
- * folder`, which names five and then `, …`), `flagged F` after the merged count when above 0, then, each only
+ * (already in the library: a, b; being edited: c)` (every reason names every film, except `already in the library` and
+ * `missing from the bundle folder`, which name five and then ` and N more`), `flagged F` after the merged count when
+ * above 0, then, each only
  * when present: the films back in To Review, the conflicts the choice settled, the films not merged (`{ fileName,
  * reason }` each, five named) and those without the bundle's levels (each named), the studies that came without a film,
  * the touched films whose annotation file could not take their flags (ruling 14; final review FW-12) and where an import
