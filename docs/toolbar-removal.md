@@ -48,7 +48,7 @@ schema change. Standalone calibration does not remove toolbars.
 
 Unit coverage includes varied widths/heights, light and dark panels, already-clean
 images, noisy/flat edges, isolated/clustered labels, non-bottom panels, tiny inputs,
-native precision, disabled bypass, both vertebral models and crop-localizer paths.
+native precision, disabled bypass, the HRNet vertebral path and crop-localizer paths.
 Retained pixels must equal the input exactly; controlled model outputs after cleanup
 must equal processing the manually trimmed image, including landmark coordinates.
 API tests cover both routes and resource modes, original-source corrected

@@ -1019,7 +1019,8 @@ synthetic films, `SP-9410`–`SP-9433` (`import-speed-9410.png` …, each its ow
   and the same two nodes. A native box toggles itself with or without a redraw, so every box case also requires a new
   `<input>` under its key. f4a: a trusted click on each of the five boxes' labels, twice, each rect read just before the
   click: the box toggled, focused, the prompt re-planned (unticking Review marks gives `Nothing to import: already in
-  the library: ` and the 24 names, Import disabled; every other box leaves the 24 merges), and back as it started. f4b:
+  the library: `, five names and ` and 19 more` (all 24 names before `82b3d89`), Import disabled; every other box leaves
+  the 24 merges), and back as it started. f4b:
   a trusted click on each conflict choice (library, bundle, newer): it alone pressed, focused, the text unchanged. f4c:
   Space (typed) on the focused Review marks box, twice. f4d: at 1180 x 1100 (`Emulation.setDeviceMetricsOverride`) the
   table scrolls sideways; set to its end, two clicks on Comments leave `scrollLeft` where it was; 1600 x 1100 put back.

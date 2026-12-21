@@ -21,6 +21,25 @@ partial shape, validates every supplied structure and recalculates coverage. Mal
 edits are rejected rather than silently deleting anatomy. No usable anatomy at all
 remains an error.
 
+## Estimated values
+
+Since 1.11.0 the Measurements panel fills two of these gaps with an estimate
+(`renderer/data/estimates.js`):
+
+- **exactly one femoral head** and S1, on a lumbar or full-spine film: PI, PT, L1PA (with
+  L1), T4PA (with T4) and PI–LL (the estimated PI minus the measured lordosis) use that
+  head's center in place of the hip midpoint;
+- **C6 placed and nothing for C7**, on a cervical or full-spine film: C2–C7 Cobb, C2–C7
+  SVA and C7–S1 SVA use C6 in place of C7.
+
+An estimate reads `≈48.6°` in grey italics, with a line saying what it was estimated
+from. It is computed when shown and never stored: the measurement stays `null`, and the
+Find list, the Parameters tab, the review status and the paired export treat it as absent.
+Export CSV writes estimates only in their own `… estimated` columns, with `Estimated
+from`. Sacral slope, lordosis, T1 slope and disc heights are never estimated.
+
+## Femoral fit, crops and visible levels
+
 The existing femoral fitter still rejects implausible fits; its failure becomes
 `qc.femoral.reason` with `qc_pass: false`. `qc.coverage` records available and missing
 structures and makes the study **Needs review**. The batch regards a saved partial
@@ -36,7 +55,9 @@ now require a mean corner heatmap peak of at least 0.25 (`HRNET_VISIBLE_PEAK`) a
 finite, convex, nondegenerate quadrilateral inside the film. The peak is a conservative
 presence check, not a calibrated confidence estimate; it can withhold a real level.
 A crop that shows one level or none is read again on the visible film, which is used
-when it shows more levels.
+when it shows more levels. Known limit in 1.11.0: it is used even when the crop had S1
+and the whole film does not, and the measurements that need S1 are then absent; place S1
+by hand.
 
 The check replaces the body mask of a vertebral U-Net, removed with it. The two were
 compared on annotated lumbar and full-spine films, whole and framed on S1, and on

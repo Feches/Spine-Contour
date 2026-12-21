@@ -33,6 +33,13 @@ HRNet includes the original subpixel heatmap decoder, without a new half-pixel
 offset. Its second output, `peaks`, is the height of each landmark's heatmap peak, which
 decides the visible levels ([partial segmentation](partial-segmentation.md)). Input
 normalization, output coordinate restoration and geometry calculations are preserved.
+An `hrnet.onnx` exported before 1.11.0 has no `peaks`, and every lumbar film fails with
+it: export again after updating a source checkout.
+
+A graph tuned on this computer in the **Model training** tab (beta, 1.11.0) can replace
+a bundled one. The desktop app names the choice in `SPINE_CONTOUR_MODEL_OVERRIDES`, and
+`backend/model_overrides.py` falls back to the bundled graph when a tuned one is missing.
+Training runs in its own process with its own PyTorch, never in this backend.
 
 ONNX Runtime uses sequential graph execution, optimized graphs, no idle thread
 spinning, and one image per detector call. Standard mode caches models and uses up
@@ -74,7 +81,9 @@ inputs against PyTorch, and records source/output SHA-256 plus library versions.
 
 All installer workflows export before tests. PyInstaller includes ONNX Runtime and
 graphs but excludes Torch, torchvision, timm, segmentation-models-pytorch and `.pt`
-files. `check_bundled_inference.py` executes all four graphs in the frozen executable,
+files. The installers also carry the Model training tab's Python sources, as
+`resources/training-src`; PyTorch is installed only when someone asks for it on that tab.
+`check_bundled_inference.py` executes all seven graphs in the frozen executable,
 checks output shapes/finite values and verifies model hashes. Existing bundled OCR,
 desktop source/version and packaging allowlist checks remain required. The numbered
 release still waits for both operating-system installers.

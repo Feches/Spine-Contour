@@ -13,7 +13,8 @@ heights alongside global SVA. Measurements use the same regional definitions as
 the cervical and lumbar workflows. Missing regional landmarks leave only the
 dependent measurements unavailable. In particular, PI/PT/L1PA require reliable
 femoral geometry; the existing femoral model and fitting checks run in the
-accepted lumbar crop.
+accepted lumbar crop. With exactly one femoral head the Measurements panel shows them as
+marked estimates ([estimated values](partial-segmentation.md#estimated-values)).
 
 Global SVA is the horizontal displacement of the **C7 body centroid** from the
 **S1 superior-posterior corner**. Positive values indicate anterior displacement.
@@ -27,7 +28,9 @@ Tab and the arrow keys. Moving a C7 body corner updates its centroid; the centro
 can also be corrected directly. Corrections
 recalculate the result and are saved with the study. Reset restores the original
 prediction. Missing landmarks leave the measurement unavailable; no replacement
-landmark is invented.
+landmark is invented. Since 1.11.0, when C6 is placed and C7 is not, the Measurements
+panel shows an estimate from C6, marked `≈`, and Export CSV writes it in its own column
+([estimated values](partial-segmentation.md#estimated-values)).
 
 SVA is shown in millimetres only with a valid calibration bound to the source
 image. Otherwise the row explicitly shows pixels and is marked uncalibrated.

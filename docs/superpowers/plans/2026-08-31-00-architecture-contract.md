@@ -1097,7 +1097,8 @@ Binding on the same terms as the rest of this document.
 **`state.models`** — `{vertebrae: 'unet'|'hrnet', femoral: 'unet', s1: 'keypointrcnn'}`,
 session state like `theme`, initial value in `renderer/data/models.js`'s `DEFAULT_MODELS`.
 Only `vertebrae` has more than one offered value. The sidebar's Settings panel is its one
-writer; `'models'` is in the router's sidebar key set.
+writer; `'models'` is in the router's sidebar key set. (Superseded 2026-12-21, 1.11.0: `vertebrae`
+is `'hrnet'` only, each structure offers one id and nothing writes the key; see the last amendment.)
 
 **`predict(request)`** additionally takes `models: state.models`. `main.js` forwards each
 string as the form field `vertebra_model` / `femoral_model` / `s1_model`; the backend fills
@@ -2082,3 +2083,41 @@ record that is not a plain object) and, after writing, removes the file it wrote
 `paramFilters` gains `flag` (one value, `null` for all). A ticked flag stays ticked, and stays offered, when the last film
 loses it (FL25). The Find tab's `data-find-key`s gain the FLAGS column, editor and bulk-list hooks, the Analysis
 screen's flags block has `data-flags-key`s, and the Parameters bar `data-param-key` for the flag dropdown.
+
+---
+
+## 2026-12-21 amendment: release 1.11.0 (HRNet-only lumbar reading, estimates, model training, `handEmpty`)
+
+Written after the fact from the merged code of PRs #97, #96 and #98.
+
+**One vertebral model (PR #97).** `state.models` is `{vertebrae: 'hrnet', femoral: 'unet', s1: 'keypointrcnn'}`; each
+structure offers one id, Settings shows them as text and nothing writes the key. The backend answers any other
+`vertebra_model` with a 422. `hrnet.onnx` has two outputs, `output` and `peaks`; a level is present when the mean of its
+four corner peaks is at least `HRNET_VISIBLE_PEAK` (0.25) and its quadrilateral is usable. Stored results that name `unet`
+still render, with that label.
+
+**Estimates (PR #97, issue #93).** `renderer/data/estimates.js` is pure and is the one exception to "Absent values render
+the em dash". `estimates(study)` returns `{ key: { value, unit, basis } }` only for a measurement that is absent, from
+exactly one femoral head (`ONE_HEAD`) or from C6 in place of C7 (`C6_FOR_C7`). `study.measurements` holds measured values
+only: an estimate is never written to the store, and the Find list, the Parameters grid, the paired export, the review
+status and the consistency check never read one. The Measurements panel marks it with `≈` and `estimateNote`; `toCsv` adds
+the `… estimated` columns and `Estimated from`, and only when an exported study has an estimate.
+
+**Model training (PR #96, beta).** `screen: 'training'` mounts `renderer/screens/training.js` over the pure
+`renderer/data/training.js`. `training-manager.cjs` (root, CommonJS, required only by `main.js`; listed in both
+electron-builder allowlists) owns the add-on, the runs and the choice of model, all under `userData/training` and
+`userData/models/active.json`; it reads `backend/finetune/base_models.json` when it is created, from the repository or from
+`resources/training-src` in a packaged app. Channels: `training-status`, `-install`, `-download-base`, `-import-base`,
+`-start`, `-cancel`, `-delete-run`, `-activate` and `-open-folder`, all but the last resolving the manager's whole status,
+and the push channel `training-changed`. `training-activate` is refused while a prediction is in flight and then restarts
+the backend, which reads the choice once at start through `SPINE_CONTOUR_MODEL_OVERRIDES` (`backend/model_overrides.py`; a
+missing graph falls back to the bundled one). The trainer (`backend/finetune/`) runs in the add-on's own Python and never
+in the measuring backend, which still imports no PyTorch.
+
+**`handEmpty` (PR #98, issue #81).** An optional boolean on a real study: a person saved it from the level editor with
+nothing placed and no model has a result for it. Written by Save edits, cleared by a run (failed or not) and by a Region
+or Orientation change. `isHandEmpty(study)` in `renderer/data/predictions.js` is its one reader for `deriveStatus`
+(Hand-placed, ahead of a failure) and `planBatch` (Segment leaves the film alone). No store version change.
+
+**Next and Previous (PR #98, issue #82).** `findNeighbour(state, id, step, openedOrder)` takes the ids of `findOrder` as
+they stood when the study was opened, which `renderer/screens/analysis.js` keeps outside the store.

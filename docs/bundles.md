@@ -19,8 +19,8 @@ A bundle is not the measurements CSV. The CSV export stays its own file for spre
 
 ## What a bundle holds
 
-A bundle is a plain folder (B2), not an archive. You can open it, copy it to a stick or a share, and delete it like any
-other folder.
+A bundle is a plain folder (B2), not an archive. You can open it, delete it and, once its name no longer ends in
+`(incomplete)`, copy it to a stick or a share like any other folder.
 
 ```
 spine-contour-export-2026-10-15-1432/
@@ -35,12 +35,13 @@ spine-contour-export-2026-10-15-1432/
 ```
 
 - **The folder's name** is `spine-contour-export-` and the date and time of the export on your clock. If the folder you
-  chose already holds one of that name, the new one takes `-2`, `-3` (S1).
+  chose already holds a file or folder of that name, or a leftover `<name> (incomplete)`, the new one takes `-2`, `-3`
+  (S1).
 - **A film's folder** is its file name without the extension, made safe for every file system, with `-2`, `-3` for a
   second film of the same name. Names never end in a dot or a space (S10).
 - **`study.json`** is the study as the library holds it: its name, view, region, subject, timepoint, film date, note,
-  clinical fields, measurements, geometry, review mark, flags (2026-11-16) and the comment on its label record. Only the
-  film's location is left out.
+  clinical fields, measurements, geometry, review mark, flags (2026-11-16), the comment on its label record and whether
+  it was saved with nothing placed (`handEmpty`, 1.11.0). Only the film's location is left out.
 - **`prediction.json`** is the model's result for the film (the same sidecar the app keeps in its data folder). A film
   with no model run, a film placed by hand included, has none.
 - **The label record** is the file Save edits writes (see [the level editor](level-editor.md#the-label-record)), under the
@@ -92,8 +93,9 @@ The toast reads `Exported 12 studies to <the folder>`. When it can say more it a
 If the folder you chose cannot take the files, because the stick is full or the folder is read-only, the export stops
 instead with a sentence such as `The film a.png could not be written to the bundle. Is the folder full or read-only?`
 (or the same for a sidecar, a label record or a calibration reference) (S39). A film is reported as not found only when
-it was not there to copy, never because the bundle's folder refused it. The half-written bundle has no manifest, so
-Import refuses it: delete it, free some space or choose another folder, and export again.
+it was not there to copy, never because the bundle's folder refused it. The half-written bundle keeps its
+`<name> (incomplete)` name and has no manifest, so Import refuses it: delete it, free some space or choose another
+folder, and export again.
 
 ## Importing
 
@@ -156,7 +158,8 @@ bundle written by a newer Spine Contour than the one importing it with `This bun
   import into the library a bundle came from skips every film as already there, and naming all 621 ran the toast off
   the top of the window. Every other reason still names every film: each is a film to check. A folder that is there
   but empty (a zip cut inside one folder) stays `malformed`. However long, a toast is at most half the window high, so
-  its first line stays in view.
+  its first line stays in view; what does not fit is cut off at the bottom. Only the toast that asks you to rename the
+  folder can be scrolled.
 
 The import button is disabled, like Export, while a run, a batch (Segment or Re-segment), an export or another import
 is in flight, and while studies are not being saved. While an import reads files it reads `Importing…` (S30), and the
@@ -424,6 +427,10 @@ These are known and left as they are (P20, and the reviews of plan 2026-12-12 Ta
   file. That happens when the last check names it `changed during the import`, or when the import stops part-way
   before its one state change: only stored results are put back. Importing the bundle again repairs it. The refusals
   that hold while an import runs (above) make this nearly unreachable.
+- **A film saved with nothing placed does not bring that mark to a film the library already holds** (1.11.0). Added as a
+  new study it arrives Hand-placed, but where the library holds the same film as Failed or Unsegmented the merge finds
+  nothing to change and skips it as `already in the library`. Save it with nothing placed there too. A film whose
+  levels were unchecked by hand is merged, since its annotation file holds those hides.
 
 ## A study that arrives without its film
 
@@ -449,7 +456,12 @@ as flagged, leaves `saved_at` byte-identical, and the lock is seen in flight. Si
 profile, covers the merge itself (a conflict settled each way, the same bundle twice, a reviewed-only bundle film back
 in To Review, a bundle-base film whose record is not written getting its own stored result back, a failed local film
 taking the bundle's result, a film with no base, the prompt's boxes and progress, the window refusing to close), and
-phase `e` the Analysis screen's refusals while an import runs. The pure planner has unit tests in `test/bundle.test.js`
-and `test/hand-merge.test.js`, the confirm's passes in `test/import-merge.test.js`, the main-process module in
-`test/bundle-io.test.js`, and the channels in `test/api.test.js` and `test/api-persistence.test.js`. The human gate
-(plan 2026-12-12 Task 12) is the owner's, on a copy of the real library.
+phase `e` the Analysis screen's refusals while an import runs. Phase `f` (2026-12-16) covers the faster import and phase
+`g` (2026-12-17) the `(incomplete)` folder, the films missing from a cut folder and the read count. The pure planner has
+unit tests in `test/bundle.test.js` and `test/hand-merge.test.js`, the confirm's passes in `test/import-merge.test.js`,
+the main-process module in `test/bundle-io.test.js`, and the channels in `test/api.test.js` and
+`test/api-persistence.test.js`. The human gate
+(plan 2026-12-12 Task 12) is the owner's, on a copy of the real library. On copies of a library of 2,300 films an
+import of 562 merges took 22.6 s and one of 384 took 13.5 s, each byte for byte what 1.10.0 writes, and a full export
+took 32.7 s (2026-12-17; the gate is in the Ledger of
+`docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md`).

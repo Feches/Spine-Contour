@@ -58,6 +58,9 @@ validated parameters, at about 1.2 s per radiograph on an Apple M2 Max laptop. D
 - No upload path, no account or licence server, and no analytics or telemetry.
 - Radiographs are read from disk; clinical data comes only from a CSV you choose.
 - Exports are written where you choose, and the app works with networking disabled.
+- One optional part downloads files when you ask it to: the **Model training** tab (beta) fetches its add-on (Python,
+  PyTorch; roughly 1 to 5 GB) and the models' starting weights. Training runs on your computer, and your films and
+  annotation files never leave it.
 
 ## Download
 
@@ -78,7 +81,8 @@ app and choose **Open**. Intel Mac builds are not provided. See the [changelog](
 4. Review the landmarks and image scale, correct anything on the image, then export.
 
 To carry films and their annotations to another computer, **Export all** (or **Export N selected**) on the Find tab
-writes a bundle folder and **Import bundle…** reads one; see [annotation bundles](docs/bundles.md).
+writes a bundle folder and **Import bundle…** reads one. Copy or zip the folder only once its name no longer ends in
+`(incomplete)`; see [annotation bundles](docs/bundles.md).
 
 <p align="center">
   <img src="https://spine-contour.com/assets/img/studies-light.png#gh-light-mode-only" alt="Studies screen: searchable table of studies with view, status and lordosis columns" width="49%">
@@ -176,7 +180,10 @@ workspace and folder each film came from.
   followed by 15 calibrated disc-height columns, every clinical field present on the exported studies,
   and calibration metadata when present. Absent values are empty cells. `Flags` (2026-11-16) is the film's flags in the
   order they were added, joined with `; `, and is empty for a film with none; it is always written, so every column after
-  `Note` sits one place further right than in earlier versions. Demo studies are never exported.
+  `Note` sits one place further right than in earlier versions. When an exported film has an estimate (a value the
+  Measurements panel shows with `≈`), a column per estimated value (`PI estimated`, …) and `Estimated from` follow the
+  measurements and move the clinical and calibration columns right, so read the file by column name. The measured
+  column stays empty for that film. Demo studies are never exported.
 - **Export paired CSV** writes one row per subject over the same rows: `Subject`, then every visit's `<label> study`,
   then every visit's `<label> view`, then every visit's `<label> film date`, then every visit's `<label> flags`
   (`Pre-op` first within each kind, then every later timepoint present — Intra-op, Post-op, then durations by length,
@@ -249,11 +256,13 @@ the CPU. See [GPU processing](docs/gpu-processing.md).
 
 Three structures are read from a lateral film — the L1–L5 vertebral bodies, the S1 endplate, and the femoral heads —
 and **Settings** in the sidebar shows which model reads each. HRNet places the corners of the vertebral bodies. It
-places every level even on a cropped film, so a level is kept only when the model is confident enough of its corners
-([how](docs/partial-segmentation.md)). Invalid or off-film quadrilaterals are omitted.
+places every level even on a cropped film, so a level is kept only when its corners' heatmap peaks are high enough
+([how](docs/partial-segmentation.md)); the peak checks that a level is there and is not a confidence. Invalid or
+off-film quadrilaterals are omitted.
 
 Each study's Analysis header names the model that produced the numbers on screen, and the saved result records it.
-Results read by the vertebral U-Net of earlier versions keep their U-Net label.
+Results read by the vertebral U-Net of earlier versions keep their U-Net label. A model you tuned on the **Model
+training** tab replaces the bundled one while it is in use and is shown under the same name.
 
 The trained models run locally through **ONNX Runtime** with float32 weights; no quantization is applied. The region
 detector, the HRNet landmark model, the S1 detector and the anatomical cervical HRNet carry fine-tuned weights, and the
@@ -270,6 +279,27 @@ See [inference implementation and validation](docs/onnx-inference.md).
 </details>
 
 <details>
+<summary><b>Model training (beta)</b></summary>
+
+**Model training** in the sidebar fine-tunes a bundled model on films you have annotated or corrected, on this computer,
+and sets which model the app measures with. Training is in beta; use it at your own risk.
+
+1. **Install the training add-on** once. It downloads PyTorch (roughly 1 to 5 GB) into the app's data folder.
+2. Choose the model: Lumbar landmarks, S1 endplate or Femoral heads. Cervical landmarks and Region detector are listed
+   but their starting weights are not published yet. **Download starting weights** fetches the others.
+3. Choose the films. Every listed film starts ticked, whether you have reviewed it or not: untick the ones you have not
+   checked. At least three are needed.
+4. Start the run. Some films are held out and score the model after each epoch.
+5. **Use this model** puts the result in use for later runs; **Use bundled** goes back at any time. Films keep their
+   results until they are segmented again.
+
+A tuned model can score better on the held-out films and still move a level, and re-segmenting reviewed films with it can
+send them back to To Review. Check it by eye on films you know first. The [1.11.0 release notes](docs/releases/1.11.0.md)
+list the limits, where the files are kept and how to remove them.
+
+</details>
+
+<details>
 <summary><b>Partial segmentation</b></summary>
 
 A film does not need to contain every structure. If only L1 is detected, its mask
@@ -282,7 +312,10 @@ Batch processing keeps them and continues to the next film. Each measurement use
 only its required landmarks: sacral slope needs S1; each level-to-S1 lordosis needs
 that level and S1; PI/PT need S1 and the hip axis; L1PA also needs L1. A rejected
 femoral fit leaves independent spine measurements available. Missing inputs display
-`—` and export as empty cells, including paired changes.
+`—` and export as empty cells, including paired changes. The exception is an estimate:
+with exactly one femoral head, or with C6 placed and C7 not, the Measurements panel shows
+a value marked `≈` in grey italics with a line saying what it was estimated from. It is
+never stored or counted as measured.
 
 Disc heights require both facing endplates and a valid image scale. On a saved
 result from the earlier vertebral U-Net without S1, anterior/posterior orientation is unknown: the midpoint height can
