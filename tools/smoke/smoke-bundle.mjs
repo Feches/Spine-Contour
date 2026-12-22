@@ -1,8 +1,10 @@
 // The annotation bundle (spec docs/superpowers/specs/2026-10-15-annotation-bundle-export-import-design.md; plan
 // docs/superpowers/plans/2026-10-15-annotation-bundle-export-import.md, Task 7) against the real, running app: a
 // library exported from one profile, imported into a second, edited there, exported again and imported back into the
-// first; then (2026-12-12, hand work through re-runs and imports, plan Task 11) the merge itself. Five phases, each on
-// its own launch, on four scratch profiles under %TEMP%:
+// first; then (2026-12-12, hand work through re-runs and imports, plan Task 11) the merge itself, and (2026-12-16, the
+// faster import, plan docs/superpowers/plans/2026-12-15-import-speed.md, Task 5) the import's speed on screen, and
+// (2026-12-17, bundle transfer safety, plan docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md, Task 5) a
+// bundle cut short. Seven phases, each on its own launch, on six scratch profiles under %TEMP%:
 //
 //   a  profile A, fresh. Two synthetic films on disk under %TEMP%\spine-contour-bundle-films\ (ruling S35): SP-9400, a
 //      segmented fixture (the level editor suite's geometry measured by the real /measure, a sidecar whose image_png
@@ -31,6 +33,23 @@
 //      that leaves it no model result (a 'none' base), whose RESET TO PREDICTION is disabled after.
 //   e  profile E, fresh (P19). SP-9407 open on the Analysis screen while the import lock is held (setFlagsBusy): the
 //      toolbar's Re-run, Mark reviewed and Edit all wait for the import.
+//   f  profile F, fresh (2026-12-16). 24 segmented fixtures, SP-9410-SP-9433, marked reviewed, exported together into
+//      %TEMP%\spine-contour-bundle-out-f, then made merges (each one's annotation file deleted, its labelFile and
+//      reviewedAt cleared), so the bundle's marks come back as 24 reviewed-only merges. f1 the setup and its prompt; f2
+//      100 /measure calls through window.spineContour.measure under 600 ms; f3 opening the prompt rebuilds the Find
+//      list exactly twice; f4-f6 the prompt's boxes, choices, Space, Cancel and the Parameters tab redraw only the bar
+//      (no mutation in .studies-table-host, the table and its first row kept, the sideways scroll kept), and f4e a
+//      header menu opened by keyboard is drawn again at its column when a box changes under it (Review Focus 5); f7
+//      the import rebuilds the list exactly 3 times, its count painted in place; f8 leaving the screen mid-import and
+//      coming back (Review Focus 2).
+//   g  profile G, fresh (2026-12-17). Six segmented fixtures, SP-9440-SP-9445, films under
+//      %TEMP%\spine-contour-bundle-films-g. g1 exported together into %TEMP%\spine-contour-bundle-out-g: the toast, one
+//      folder there and none named `<name> (incomplete)`, its manifest listing the six; g2 a second export with a
+//      beforeunload dispatched during it (refused, `Wait for the export to finish.`), completing in a folder of its own,
+//      a second dispatch not refused; g3 g1's bundle copied to `cut` and the study folders of its 2nd and 5th manifest
+//      rows deleted, the six removed from the library, then importBundleFrom: the prompt `4 to add · 2 missing.` with
+//      its two sentences, the Find list rebuilt exactly twice, the bar's counts starting with `Reading the bundle…` and
+//      reaching `Reading 6 of 6…`; g4 the import adding the four and skipping the two as `missing from the bundle folder`.
 //
 // The run sequence, as tools/smoke/README.md ("Running the bundle suite") gives it, from Git Bash with
 // SPINE_CONTOUR_PYTHON (and on this workstation TESSERACT_CMD) set and ELECTRON_RUN_AS_NODE unset:
@@ -50,17 +69,25 @@
 //   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-e node tools/smoke/launch.mjs
 //   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-e SMOKE_PHASE=e node tools/smoke/smoke-bundle.mjs > tools/smoke/out/smoke-bundle-e.txt 2>&1
 //   node tools/smoke/cdp.mjs --quit
+//   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-f node tools/smoke/launch.mjs
+//   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-f SMOKE_PHASE=f node tools/smoke/smoke-bundle.mjs > tools/smoke/out/smoke-bundle-f.txt 2>&1
+//   node tools/smoke/cdp.mjs --quit
+//   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-g node tools/smoke/launch.mjs
+//   SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-g SMOKE_PHASE=g node tools/smoke/smoke-bundle.mjs > tools/smoke/out/smoke-bundle-g.txt 2>&1
+//   node tools/smoke/cdp.mjs --quit
 //
 // The native folder pickers are bypassed (plan PB7): the suite calls the screen's own exportBundleTo, importBundleFrom
 // and confirmImport. No model runs and no real film is read: /measure and /decode need no graphs. Every check is a DOM,
 // store or file read; no screenshot is taken. Every selector is a data-find-key, a data-study-id, an aria-label or a
 // class. The profile is SMOKE_USER_DATA, else SPINE_CONTOUR_USER_DATA, else the phase's own folder above. Ids
-// SP-9400-SP-9407 are this suite's (SP-9402-SP-9406 phase d's, SP-9407 phase e's); B's imported studies take whatever
-// nextId gives and are found by file name. Phases d and e import no new film, so they give out no id. Cleanup (ruling
-// S34), in `finally` so a failing phase still runs its own: a leaves everything for b and c; b removes its profile's
-// studies, sidecars and records but keeps its bundle for c; c removes profile A's studies, sidecars and records, the
-// films folder, both bundle folders and both path files; d and e remove their own studies, sidecars, records, films
-// and bundles. Exit code 1 on any failed check.
+// SP-9400-SP-9407, SP-9410-SP-9433 and SP-9440-SP-9445 are this suite's (SP-9402-SP-9406 phase d's, SP-9407 phase e's,
+// SP-9410-SP-9433 phase f's, SP-9440-SP-9445 phase g's); B's imported studies take whatever nextId gives and are found
+// by file name. Phases d, e and f import no new film, so they give out no id. Phase g does: its import adds four films,
+// whose ids come from nextId (SP-1000-SP-1003 on its fresh profile, once the six are removed), and its cleanup finds
+// them by file name. Cleanup (ruling S34), in `finally` so a failing phase still runs its own: a leaves everything for b
+// and c; b removes its profile's studies, sidecars and records but keeps its bundle for c; c removes profile A's
+// studies, sidecars and records, the films folder, both bundle folders and both path files; d, e, f and g remove their
+// own studies, sidecars, records, films and bundles. Exit code 1 on any failed check.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -76,7 +103,9 @@ const PROFILE_A = path.join(TMP, 'spine-contour-bundle-a');
 const PROFILE_B = path.join(TMP, 'spine-contour-bundle-b');
 const PROFILE_D = path.join(TMP, 'spine-contour-bundle-d');
 const PROFILE_E = path.join(TMP, 'spine-contour-bundle-e');
-const PHASE_PROFILE = { b: PROFILE_B, d: PROFILE_D, e: PROFILE_E };
+const PROFILE_F = path.join(TMP, 'spine-contour-bundle-f');
+const PROFILE_G = path.join(TMP, 'spine-contour-bundle-g');
+const PHASE_PROFILE = { b: PROFILE_B, d: PROFILE_D, e: PROFILE_E, f: PROFILE_F, g: PROFILE_G };
 const USER_DATA = process.env.SMOKE_USER_DATA || process.env.SPINE_CONTOUR_USER_DATA || PHASE_PROFILE[PHASE] || PROFILE_A;
 const LABELS = path.join(USER_DATA, 'labels');
 const PREDICTIONS = path.join(USER_DATA, 'predictions');
@@ -86,6 +115,12 @@ const OUT_B = path.join(TMP, 'spine-contour-bundle-out-b');
 // Phases d and e's own films and bundles.
 const FILM_DIR_D = path.join(TMP, 'spine-contour-bundle-films-d');
 const OUT_D = path.join(TMP, 'spine-contour-bundle-out-d');
+// Phase f's (2026-12-16, plan P5).
+const FILM_DIR_F = path.join(TMP, 'spine-contour-bundle-films-f');
+const OUT_F = path.join(TMP, 'spine-contour-bundle-out-f');
+// Phase g's (2026-12-17, bundle transfer safety, ruling PR4).
+const FILM_DIR_G = path.join(TMP, 'spine-contour-bundle-films-g');
+const OUT_G = path.join(TMP, 'spine-contour-bundle-out-g');
 const PATH_A = path.join(OUT, 'bundle-path.txt');
 const PATH_B = path.join(OUT, 'bundle-path-b.txt');
 
@@ -139,6 +174,9 @@ function check(name, ok, detail) {
 const cdp = await connect();
 const ev = (source) => cdp.evaluate(source);
 const js = (value) => JSON.stringify(value);
+// (2026-12-19) How a toast lists the films already in the library (renderer/data/bundle.js skipSummary): five names, then
+// ' and N more'.
+const inLibraryNames = (list) => (list.length > 5 ? `${list.slice(0, 5).join(', ')} and ${list.length - 5} more` : list.join(', '));
 
 // Polls a page expression until it is truthy; false on timeout (never throws, so later checks still run).
 async function until(expression, timeoutMs = 10000, stepMs = 100) {
@@ -173,7 +211,9 @@ const readRecord = (name) => readJson(path.join(LABELS, name));
 const isInside = (file, folder) => typeof file === 'string' && file.toLowerCase().startsWith(`${folder}${path.sep}`.toLowerCase());
 const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // `Exported 2 studies to <parent>\spine-contour-export-YYYY-MM-DD-HHMM`, exactly: no film missing, no sidecar unread.
-const exportedToast = (parent) => new RegExp(`^Exported 2 studies to ${escapeRe(parent + path.sep)}spine-contour-export-\\d{4}-\\d{2}-\\d{2}-\\d{4}(-\\d+)?$`);
+// (2026-12-16) `count` studies for phase f's 24.
+const exportedLead = (count) => `Exported ${count} ${count === 1 ? 'study' : 'studies'} to `;
+const exportedToast = (parent, count = 2) => new RegExp(`^${exportedLead(count)}${escapeRe(parent + path.sep)}spine-contour-export-\\d{4}-\\d{2}-\\d{2}-\\d{4}(-\\d+)?$`);
 
 // The page-side helpers: store reads and a toast log fed by a store subscription that only reads (subscribers never
 // call setState), as smoke-levels.mjs's window.__lv.
@@ -246,15 +286,16 @@ async function saveComment(id, comment) {
   return { entered, before, typed, saved, left, toasts: await toasts() };
 }
 
-// Export all from the Find tab into `parent`; the bundle's path read from the toast, or null.
-async function exportAll(parent) {
+// Export all from the Find tab into `parent` (`count` studies, the toast's count); the bundle's path read from the
+// toast, or null.
+async function exportAll(parent, count = 2) {
   await findTab();
   await clearToasts();
   await viaScreen(`m.exportBundleTo(${js(parent)})`);
   await until('window.__bundle.toasts.length > 0', 30000);
   const seen = await toasts();
-  const toast = seen.find((t) => exportedToast(parent).test(t)) ?? null;
-  return { toast, seen, bundle: toast ? toast.slice('Exported 2 studies to '.length) : null };
+  const toast = seen.find((t) => exportedToast(parent, count).test(t)) ?? null;
+  return { toast, seen, bundle: toast ? toast.slice(exportedLead(count).length) : null };
 }
 
 // Import a bundle: the prompt or the toast it ends with. importBundleFrom resolves after its closing repaint, which
@@ -279,14 +320,21 @@ async function confirm() {
 
 // (2026-12-12, ruling P8) The prompt's counts: `Import from <dir>: `, then each clause above 0 in this order, joined with
 // ` · `: `<m> to merge` (with ` (<c> conflict|conflicts)` when there are any), `<f> flags only`, `<a> to add`, `<s> to
-// skip`; then `.`, and the keep-the-folder sentence only when films are added.
-const promptText = (dir, { merge = 0, conflicts = 0, flags = 0, add = 0, skip = 0 } = {}) => {
+// skip`; then `.`, and the keep-the-folder sentence only when films are added. (2026-12-17, bundle transfer safety)
+// `<n> missing` after `<s> to skip` (the films whose study folder is not in the bundle, counted apart from the skips),
+// and after the keep-the-folder sentence the one that explains them, for one film or several; with `missing` 0 the
+// line is as before.
+const missingSentence = (n) => (n === 1
+  ? '1 film listed in this bundle is not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include it.'
+  : `${n} films listed in this bundle are not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include them.`);
+const promptText = (dir, { merge = 0, conflicts = 0, flags = 0, add = 0, skip = 0, missing = 0 } = {}) => {
   const clauses = [];
   if (merge > 0) clauses.push(`${merge} to merge${conflicts > 0 ? ` (${conflicts} ${conflicts === 1 ? 'conflict' : 'conflicts'})` : ''}`);
   if (flags > 0) clauses.push(`${flags} flags only`);
   if (add > 0) clauses.push(`${add} to add`);
   if (skip > 0) clauses.push(`${skip} to skip`);
-  return `Import from ${path.basename(dir)}: ${clauses.join(' \u00B7 ')}.${add > 0 ? ` ${KEEP_FOLDER}` : ''}`;
+  if (missing > 0) clauses.push(`${missing} missing`);
+  return `Import from ${path.basename(dir)}: ${clauses.join(' \u00B7 ')}.${add > 0 ? ` ${KEEP_FOLDER}` : ''}${missing > 0 ? ` ${missingSentence(missing)}` : ''}`;
 };
 
 // Flags through the app's own setStudyFlags (the store, then each film's label record); the changes are {id, flags}.
@@ -579,7 +627,7 @@ async function phaseB() {
   await setStore(`{ query: '' }`);
 
   const again = await importFrom(bundle);
-  const nothing = `Nothing to import: already in the library: ${names.join(', ')}`;
+  const nothing = `Nothing to import: already in the library: ${inLibraryNames(names)}`;
   check(`b. importBundleFrom again toasts "${nothing}" and shows no prompt`,
     js(again.toasts) === js([nothing]) && again.prompt === null && !(await present(PROMPT)), again);
 
@@ -947,8 +995,9 @@ async function writeFilm(file, shade, caption) {
 
 // Phase a's segmented fixture for `id`: `bodies` measured by the real /measure, a sidecar under `predictionId` whose
 // image_png is the film's own bytes, a Lumbar study; `patch` laid over the study. A study already under the id is
-// replaced as a fresh one: its prediction snapshot, cached film and editor go first (the Find tab is on screen).
-async function injectSegmented({ id, film, predictionId, bodies = BODIES, patch = {} }) {
+// replaced as a fresh one: its prediction snapshot, cached film and editor go first (the Find tab is on screen). The
+// film's name and path are phase d's (D_FILES, FILM_DIR_D) unless given (phase f's, 2026-12-16).
+async function injectSegmented({ id, film, predictionId, bodies = BODIES, patch = {}, fileName = D_FILES[id], filePath = filmPathD(id) }) {
   return ev(`(async () => {
     const store = await import('./renderer/store.js');
     const api = await import('./renderer/api.js');
@@ -964,7 +1013,7 @@ async function injectSegmented({ id, film, predictionId, bodies = BODIES, patch 
     }
     viewer.forgetPrediction(${js(id)});
     analysis.releaseStudy(${js(id)});
-    const study = { ...newStudy({ id: ${js(id)}, fileName: ${js(D_FILES[id])}, filePath: ${js(filmPathD(id))} }), labelFile: null,
+    const study = { ...newStudy({ id: ${js(id)}, fileName: ${js(fileName)}, filePath: ${js(filePath)} }), labelFile: null,
       view: 'Standing lateral', region: 'lumbar', predictionId: ${js(predictionId)}, measurements: result.measurements, geometry: result.geometry,
       qc: result.qc ?? null, ...${js(patch)} };
     store.setState((s) => ({ openId: s.openId === ${js(id)} ? null : s.openId, studies: [study, ...s.studies.filter((x) => x.id !== ${js(id)})] }));
@@ -1078,22 +1127,41 @@ const P21 = {
   confirm: { label: 'Import', disabled: false },
 };
 
-// Every text the import's count shows while a confirm runs, read from the nodes each repaint adds: a MutationObserver
-// keeps them all, however quickly the next repaint replaces them.
+// Every text the import's count shows while a confirm runs, read from the nodes each repaint adds and (2026-12-15,
+// import-speed design A) from the count's text as it is painted in place between repaints: a MutationObserver keeps
+// them all, however quickly the next repaint replaces them. (2026-12-16, ruling R3) Each in-place paint is recorded
+// from its own mutation record, never from the count's text when the callback runs: several paints before one
+// microtask checkpoint would otherwise all read as the latest. A childList record on the count's span (the painter sets
+// textContent, which puts in a new Text node each time) records the Text nodes it added; a characterData record (a
+// painter setting a Text node's data) records that node's data.
 const watchProgress = () => ev(`(() => {
   const b = window.__bundle;
   b.progress = [];
+  const COUNT = '[data-find-key="import-progress"] .studies-progress-text';
   const take = (node) => {
     if (!(node instanceof Element)) return;
     const hits = node.matches('[data-find-key="import-progress"]') ? [node] : [...node.querySelectorAll('[data-find-key="import-progress"]')];
     for (const hit of hits) b.progress.push((hit.querySelector('.studies-progress-text') ?? hit).textContent);
   };
+  const painted = (record) => {
+    if (record.type === 'characterData') {
+      if (record.target.parentElement?.matches(COUNT)) b.progress.push(record.target.data);
+    } else if (record.target instanceof Element && record.target.matches(COUNT)) {
+      b.progress.push([...record.addedNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join(''));
+    }
+  };
   b.progressObserver?.disconnect();
-  b.progressObserver = new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach(take)));
-  b.progressObserver.observe(document.body, { childList: true, subtree: true });
+  b.progressRecords = (records) => records.forEach((r) => { painted(r); r.addedNodes.forEach(take); });
+  b.progressObserver = new MutationObserver(b.progressRecords);
+  b.progressObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   return true;
 })()`);
-const progressSeen = () => ev('(() => { window.__bundle.progressObserver?.disconnect(); return window.__bundle.progress.slice(); })()');
+// The texts recorded, any record not yet delivered taken first; the observer stops.
+const progressSeen = () => ev(`(() => {
+  const b = window.__bundle;
+  if (b.progressObserver) { b.progressRecords(b.progressObserver.takeRecords()); b.progressObserver.disconnect(); }
+  return b.progress.slice();
+})()`);
 
 // Opens a study through its Find row's own handler and waits for the viewer's prediction snapshot (a restore from its
 // sidecar): for a film whose run failed, whose run card shows FAILED.
@@ -1521,6 +1589,586 @@ async function phaseE() {
 }
 
 // ---------------------------------------------------------------------------
+// Phase f: profile F, fresh (2026-12-16, the faster import; plan docs/superpowers/plans/2026-12-15-import-speed.md,
+// Task 5; ruling P5). 24 reviewed-only merges, each made the cheap way: a segmented fixture marked reviewed, the 24
+// exported together, then each one's annotation file deleted and its labelFile and reviewedAt cleared, so the bundle's
+// mark comes back as a merge that reaches the write pass. No merge makes a /measure call: the measuring pass paints
+// without yielding, and the write pass yields on IPC per film.
+
+const F_IDS = Array.from({ length: 24 }, (_, i) => `SP-${9410 + i}`);
+const F_FILES = Object.fromEntries(F_IDS.map((id) => [id, `import-speed-${id.slice(3)}.png`]));
+const filmPathF = (id) => path.join(FILM_DIR_F, F_FILES[id]);
+// Each film its own grey (#585858, #5a5a5a, ... #868686) and caption, so each hashes apart.
+const shadeF = (i) => `#${(0x58 + 2 * i).toString(16).repeat(3)}`;
+const F_BOXES = ['import-levels', 'import-marks', 'import-comments', 'import-flags', 'import-models'];
+const F_CHOICES = ['import-conflict-library', 'import-conflict-bundle', 'import-conflict-newer'];
+const F_COUNT = /^(Merging|Writing) \d+ of 24…$/;
+const F_TOAST = 'Imported 0 studies, merged 24, skipped 0';
+const REGION_FUNNEL = '[data-find-key="filter-region"]';
+const labelOf = (key) => `label:has(> [data-find-key="${key}"])`;
+
+// A trusted click at the centre of what `selector` matches, its rect read now (the prompt's text can wrap and move the
+// controls). False when nothing matches or it has no layout.
+async function clickAt(selector) {
+  const r = await cdp.rect(selector);
+  if (!r || r.width === 0 || r.height === 0) return false;
+  await cdp.click(r.cx, r.cy);
+  return true;
+}
+
+// The bar-only path's witness (design B, "New prompt checks"): an observer on .studies-table-host (childList, subtree),
+// with the .studies-table node and its first row kept as the baseline. quietNow() reads it: the mutations recorded since
+// (any not yet delivered taken first) and whether the table and its first row are still the baseline's nodes.
+const watchQuiet = () => ev(`(() => {
+  const b = window.__bundle;
+  b.quietObserver?.disconnect();
+  const host = document.querySelector('.studies-table-host');
+  const table = host?.querySelector(':scope > .studies-table') ?? null;
+  b.quiet = { table, row: table?.querySelector('.studies-row') ?? null, records: [] };
+  b.quietRecords = (records) => records.forEach((r) => b.quiet.records.push(r.type + ' on ' + (r.target.getAttribute?.('class') || r.target.nodeName)));
+  b.quietObserver = new MutationObserver(b.quietRecords);
+  if (host) b.quietObserver.observe(host, { childList: true, subtree: true });
+  return Boolean(table && b.quiet.row);
+})()`);
+const quietNow = () => ev(`(() => {
+  const b = window.__bundle;
+  b.quietRecords(b.quietObserver.takeRecords());
+  const table = document.querySelector('.studies-table-host > .studies-table');
+  return { mutations: b.quiet.records.length, sameTable: Boolean(table) && table === b.quiet.table,
+    sameRow: Boolean(table) && table.querySelector('.studies-row') === b.quiet.row, records: b.quiet.records.slice(0, 6) };
+})()`);
+const untouched = (quiet) => quiet.mutations === 0 && quiet.sameTable && quiet.sameRow;
+
+// The full rebuilds: an observer on .studies-table-host's own children counting the .studies-table nodes added (each
+// rebuild mounts one). tablesAdded() reads it (any record not yet delivered taken first), stops it, and says whether the
+// host is still in the document.
+const watchTables = () => ev(`(() => {
+  const b = window.__bundle;
+  b.tableObserver?.disconnect();
+  b.tablesAdded = 0;
+  b.tableHost = document.querySelector('.studies-table-host');
+  b.tableRecords = (records) => records.forEach((r) => r.addedNodes.forEach((n) => { if (n instanceof Element && n.classList.contains('studies-table')) b.tablesAdded += 1; }));
+  b.tableObserver = new MutationObserver(b.tableRecords);
+  if (b.tableHost) b.tableObserver.observe(b.tableHost, { childList: true });
+  return Boolean(b.tableHost);
+})()`);
+const tablesAdded = () => ev(`(() => {
+  const b = window.__bundle;
+  b.tableRecords(b.tableObserver.takeRecords());
+  b.tableObserver.disconnect();
+  return { added: b.tablesAdded, connected: Boolean(b.tableHost?.isConnected) };
+})()`);
+
+// A prompt box changed by `act` (a trusted click on its label, or Space). A native box toggles itself on a click with or
+// without a redraw, so the <input> under `key` is kept first and the bar counts as redrawn only once a different node
+// holds the key; then its state, the focus, the prompt's text and Import.
+async function pressBox(key, act) {
+  const before = await ev(`(() => { const b = window.__bundle; b.keptBox = document.querySelector('[data-find-key="${key}"]'); return b.keptBox ? b.keptBox.checked : null; })()`);
+  const acted = await act();
+  const redrawn = await until(`(() => { const i = document.querySelector('[data-find-key="${key}"]'); return Boolean(i) && i !== window.__bundle.keptBox; })()`, 3000, 50);
+  const after = await ev(`(() => {
+    const input = document.querySelector('[data-find-key="${key}"]');
+    const confirm = document.querySelector('[data-find-key="import-confirm"]');
+    return { checked: input ? input.checked : null, focused: Boolean(input) && document.activeElement === input,
+      prompt: document.querySelector(${js(PROMPT_TEXT)})?.textContent ?? null, importDisabled: confirm ? confirm.disabled : null };
+  })()`);
+  return { key, before, acted: acted !== false, redrawn, ...after };
+}
+
+// The header menu as drawn: how many there are, its column, whether it is the node kept before (keptMenu), whether it
+// hangs from the table host, its left edge against the REGION header cell's (placeMenu sets it at the cell's left, kept
+// inside the host's width: REGION is far from the right edge at 1600 px, so the two meet, as smoke-studies.mjs (M1)
+// measures a menu against its cell), the funnel's aria-expanded and whether focus is inside the menu.
+const menuState = () => ev(`(() => {
+  const menus = document.querySelectorAll('.studies-filter-menu');
+  const m = menus[0] ?? null;
+  const funnel = document.querySelector(${js(REGION_FUNNEL)});
+  const th = funnel?.closest('.studies-th') ?? null;
+  const mr = m?.getBoundingClientRect();
+  const tr = th?.getBoundingClientRect();
+  return { menus: menus.length, column: m?.dataset.filterMenu ?? null, kept: m !== null && m === window.__bundle.keptMenu,
+    inHost: Boolean(m) && m.parentElement === document.querySelector('.studies-table-host'),
+    menuLeft: mr ? Math.round(mr.left * 10) / 10 : null, cellLeft: tr ? Math.round(tr.left * 10) / 10 : null,
+    leftOff: mr && tr ? Math.round(Math.abs(mr.left - tr.left) * 10) / 10 : null,
+    expanded: funnel?.getAttribute('aria-expanded') ?? null, focusInMenu: Boolean(m) && m.contains(document.activeElement) };
+})()`);
+
+// The REGION header menu opened by keyboard: focus on its funnel, then Enter, typed, so the focused <button> is activated
+// as a key activates it, with no pointer event (the outside-press listener never sees it).
+async function openRegionByKey() {
+  await ev(`(() => { document.querySelector(${js(REGION_FUNNEL)})?.focus(); return true; })()`);
+  await cdp.key('Enter', { typed: true });
+  await until(`Boolean(document.querySelector('.studies-filter-menu'))`, 3000, 50);
+  return menuState();
+}
+
+// Phase f's Find rows: each film's badge text, the Find tab put up first so the list is drawn.
+async function badgesF() {
+  await findTab();
+  return ev(`${js(F_IDS)}.map((id) => document.querySelector('.studies-row[data-study-id="' + id + '"] .badge')?.textContent ?? null)`);
+}
+const storedF = () => ev(`${js(F_IDS)}.map((id) => { const s = window.__bundle.study(id); return { id, labelFile: s?.labelFile ?? null, reviewedAt: s?.reviewedAt ?? null }; })`);
+
+// P5's unmerge(): each film's own annotation file deleted through the app's own deleteLabelRecord, then its labelFile and
+// reviewedAt cleared through the store, so the bundle's review mark is a merge again. `ok` when 24 files were named and
+// every one is gone from LABELS, and every study reads unreviewed with no annotation file.
+async function unmerge() {
+  const deleted = await ev(`(async () => {
+    const store = await import('./renderer/store.js');
+    const api = await import('./renderer/api.js');
+    const ids = ${js(F_IDS)};
+    const labels = store.getState().studies.filter((s) => ids.includes(s.id) && typeof s.labelFile === 'string').map((s) => s.labelFile);
+    for (const name of labels) await api.deleteLabelRecord(name);
+    store.setState((s) => ({ studies: s.studies.map((x) => (ids.includes(x.id) ? { ...x, labelFile: null, reviewedAt: null } : x)) }));
+    return labels;
+  })()`);
+  const stored = await storedF();
+  const left = stored.filter((s) => s.labelFile !== null || s.reviewedAt !== null);
+  const onDisk = deleted.filter((name) => fs.existsSync(path.join(LABELS, name)));
+  return { ok: deleted.length === F_IDS.length && onDisk.length === 0 && left.length === 0, deleted: deleted.length, onDisk, left };
+}
+
+async function phaseF() {
+  fs.rmSync(FILM_DIR_F, { recursive: true, force: true });
+  fs.rmSync(OUT_F, { recursive: true, force: true });
+  fs.mkdirSync(FILM_DIR_F, { recursive: true });
+  fs.mkdirSync(OUT_F, { recursive: true });
+  const before = await realIds();
+  check(`f. precondition: profile F (${USER_DATA}) is fresh, no real study in the library`, Array.isArray(before) && before.length === 0, before);
+  await setStore(`{ ack: true, screen: 'studies', studiesTab: 'find', query: '', paramSelected: [], openId: null, editing: false, levelEditor: null }`);
+  await installHelpers();
+
+  // f1. 24 segmented films, each opened and marked reviewed (its zero-change annotation file written), exported together.
+  const opened = [];
+  const marked = [];
+  for (const [i, id] of F_IDS.entries()) {
+    const film = await writeFilm(filmPathF(id), shadeF(i), `F${i}`);
+    await injectSegmented({ id, film, predictionId: `smoke-f-${id.slice(3)}`, fileName: F_FILES[id], filePath: filmPathF(id) });
+    if (await openFromRow(id)) opened.push(id);
+    if (await markReviewedD(id)) marked.push(id);
+  }
+  const reviewedBadges = await badgesF();
+  const reviewed = await storedF();
+  check('f1. 24 films (SP-9410-SP-9433) open on their films and are marked reviewed: each Find row reads Reviewed and each study names its annotation file, on disk',
+    opened.length === 24 && marked.length === 24 && reviewedBadges.every((b) => b === 'Reviewed')
+      && reviewed.every((s) => typeof s.reviewedAt === 'string' && typeof s.labelFile === 'string' && fs.existsSync(path.join(LABELS, s.labelFile))),
+    { opened: opened.length, marked: marked.length, badges: reviewedBadges, stored: reviewed.filter((s) => typeof s.labelFile !== 'string' || typeof s.reviewedAt !== 'string') });
+  const exported = await exportAll(OUT_F, 24);
+  const bundle = exported.bundle;
+  let names = [];
+  try { names = readBundleFolder(bundle).rows.map((r) => r.file_name); } catch (_error) { names = []; }
+  check(`f1. Export all toasts "Exported 24 studies to ${OUT_F}${path.sep}spine-contour-export-<date>-<time>", its manifest naming the 24 films`,
+    Boolean(exported.toast) && exported.seen.length === 1 && fs.existsSync(bundle ?? '') && js([...names].sort()) === js(Object.values(F_FILES).sort()),
+    { seen: exported.seen, names });
+  if (!bundle) return;
+
+  // Made merges (P5), then the prompt they give, cancelled.
+  const undone = await unmerge();
+  check("f1. made merges: each film's annotation file deleted from labels/ and its labelFile and reviewedAt cleared through the store", undone.ok, undone);
+  const original = promptText(bundle, { merge: 24 });
+  const offered = await importFrom(bundle);
+  await ev(`(() => { document.querySelector('[data-find-key="import-cancel"]')?.click(); return true; })()`);
+  const cancelled = !(await present(PROMPT));
+  check(`f1. importBundleFrom: the prompt reads "${original}" (24 reviewed-only merges); its Cancel takes it away`,
+    offered.prompt === original && cancelled, { offered, cancelled });
+
+  // f2. Measuring through the main process's node:http client (design C): the request injectSegmented sends.
+  const timed = await ev(`(async () => {
+    const quad = (c) => ({ superior: [c[0], c[1]], inferior: [c[2], c[3]], quadrilateral: [c[0], c[1], c[3], c[2]] });
+    const vertebrae = Object.fromEntries(Object.entries(${js(BODIES)}).map(([code, c]) => [code, quad(c)]));
+    const request = { vertebrae, s1_superior: ${js(S1)}, femoral_circles: ${js(CIRCLES)} };
+    const warm = await window.spineContour.measure(request);
+    let answered = 0;
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i += 1) {
+      const r = await window.spineContour.measure(request);
+      if (r && r.measurements && r.geometry) answered += 1;
+    }
+    return { ms: Math.round(performance.now() - t0), answered, warmed: Boolean(warm && warm.measurements && warm.geometry) };
+  })()`);
+  console.log(`INFO  f2. 100 sequential window.spineContour.measure calls after one warm-up: ${timed.ms} ms`);
+  check('f2. after one warm-up, 100 sequential window.spineContour.measure calls with the fixture\'s request all answer, in under 600 ms in total',
+    timed.warmed && timed.answered === 100 && timed.ms < 600, timed);
+
+  // f3. Opening the prompt: importBundleFrom's start and its finally rebuild the list; the prompt's own repaint between
+  // them is the bar alone.
+  await findTab();
+  await watchTables();
+  await clearToasts();
+  await viaScreen(`m.importBundleFrom(${js(bundle)})`);
+  const opening = await tablesAdded();
+  const prompt3 = await text(PROMPT_TEXT);
+  check(`f3. importBundleFrom replaces .studies-table exactly 2 times and the prompt reads "${original}"`,
+    opening.added === 2 && opening.connected && prompt3 === original, { opening, prompt: prompt3, toasts: await toasts() });
+  if (prompt3 !== original) return;
+
+  // f4-f6. With the prompt up, each change to it redraws only the bar.
+  const nothing = `Nothing to import: already in the library: ${inLibraryNames(names)}`;
+  check('f4. precondition: an observer on .studies-table-host (childList, subtree), the .studies-table node and its first row kept as the baseline',
+    await watchQuiet(), null);
+  // f4a. A trusted click on each box's label, twice. Unticking Review marks leaves every film already in the library.
+  for (const key of F_BOXES) {
+    const start = key !== 'import-models';   // P21: four boxes ticked, Model results not
+    for (const round of [1, 2]) {
+      const pressed = await pressBox(key, () => clickAt(labelOf(key)));
+      const want = round === 1 ? !start : start;
+      const empties = key === 'import-marks' && round === 1;
+      const quiet = await quietNow();
+      check(`f4a. a trusted click on the label of ${key} (${round} of 2): a new <input>, ${want ? 'ticked' : 'unticked'} and focused; the prompt ${empties ? 'reads "Nothing to import: already in the library: ", five names and " and 19 more", Import disabled' : 'reads the 24 merges, Import enabled'}; the table host untouched`,
+        pressed.acted && pressed.redrawn && pressed.before === !want && pressed.checked === want && pressed.focused
+          && pressed.prompt === (empties ? nothing : original) && pressed.importDisabled === empties && untouched(quiet),
+        { pressed, quiet });
+    }
+  }
+  // f4b. A trusted click on each conflict choice, ending on the default.
+  for (const key of F_CHOICES) {
+    const acted = await clickAt(`[data-find-key="${key}"]`);
+    await until(`document.querySelector('[data-find-key="${key}"]')?.getAttribute('aria-pressed') === 'true'`, 3000, 50);
+    const after = await ev(`(() => ({
+      pressed: ${js(F_CHOICES)}.map((k) => document.querySelector('[data-find-key="' + k + '"]')?.getAttribute('aria-pressed') ?? null),
+      focus: document.activeElement?.getAttribute('data-find-key') ?? null,
+      prompt: document.querySelector(${js(PROMPT_TEXT)})?.textContent ?? null,
+    }))()`);
+    const quiet = await quietNow();
+    check(`f4b. a trusted click on ${key}: it alone reads pressed (aria-pressed), focus on it, the prompt unchanged (no conflicts here); the table host untouched`,
+      acted && js(after.pressed) === js(F_CHOICES.map((k) => (k === key ? 'true' : 'false'))) && after.focus === key && after.prompt === original && untouched(quiet),
+      { after, quiet });
+  }
+  // f4c. Space on the focused Review marks box, twice.
+  await ev(`(() => { document.querySelector('[data-find-key="import-marks"]')?.focus(); return true; })()`);
+  for (const round of [1, 2]) {
+    const pressed = await pressBox('import-marks', () => cdp.key(' ', { typed: true }));
+    const want = round === 2;
+    const quiet = await quietNow();
+    check(`f4c. Space on the focused import-marks (${round} of 2): a new <input>, ${want ? 'ticked again, as it started,' : 'unticked'} and focused; the prompt ${want ? 'as it was, Import enabled' : 'reads Nothing to import, Import disabled'}; the table host untouched`,
+      pressed.redrawn && pressed.before === !want && pressed.checked === want && pressed.focused && pressed.prompt === (want ? original : nothing)
+        && pressed.importDisabled === !want && untouched(quiet), { pressed, quiet });
+  }
+  // f4d. The 1600 px window fits every Find column, so the table is narrowed until it scrolls sideways.
+  const navBefore = await ev(`import('./renderer/store.js').then((m) => m.getState().navCollapsed === true)`);
+  let collapsed = false;
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 1100, deviceScaleFactor: 1, mobile: false });
+    await cdp.settle(300);
+    if (await ev(`(() => { const t = document.querySelector('.studies-table'); return Boolean(t) && t.scrollWidth <= t.clientWidth; })()`)) {
+      await setStore('{ navCollapsed: true }');
+      collapsed = true;
+      await cdp.settle(300);
+    }
+    const narrow = await ev(`(() => {
+      const t = document.querySelector('.studies-table');
+      const out = { innerWidth, scrollWidth: t.scrollWidth, clientWidth: t.clientWidth };
+      t.scrollLeft = t.scrollWidth;
+      out.scrollLeft = t.scrollLeft;
+      return out;
+    })()`);
+    console.log(`INFO  f4d. at 1180 x 1100: ${js(narrow)}, the sidebar collapsed by the suite: ${collapsed}`);
+    check('f4d. precondition: at 1180 x 1100 the Find table scrolls sideways (scrollWidth > clientWidth) and, set to its end, its scrollLeft reads above 0',
+      narrow.innerWidth === 1180 && narrow.scrollWidth > narrow.clientWidth && narrow.scrollLeft > 0, { narrow, collapsed });
+    const rounds = [];
+    for (const round of [1, 2]) {
+      const pressed = await pressBox('import-comments', () => clickAt(labelOf('import-comments')));
+      rounds.push({ round, ...pressed, scrollLeft: await ev(`document.querySelector('.studies-table')?.scrollLeft ?? null`) });
+    }
+    const quiet = await quietNow();
+    check("f4d. two trusted clicks on import-comments' label there (its rect read after the resize) each redraw the bar (a new <input>, toggled) and leave scrollLeft where it was; the table host untouched",
+      rounds.every((r) => r.acted && r.redrawn && r.checked === (r.round === 2) && r.scrollLeft === narrow.scrollLeft) && untouched(quiet),
+      { rounds, narrow, quiet });
+  } finally {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1100, deviceScaleFactor: 1, mobile: false });
+    if (collapsed) await setStore(`{ navCollapsed: ${navBefore} }`);
+    await cdp.settle(300);
+  }
+
+  // f4e (Review Focus 5; ruling R4). A header menu left open while a prompt box changes: the change rebuilds in full, so
+  // the menu is drawn again at its column, never left placed against the table as it was. Only the keyboard can leave a
+  // menu open across a box change: a press anywhere outside the menu closes it first (closeMenuOnOutsidePress, R16), as
+  // the last check below shows. So the menu is opened by Enter on its focused funnel, and the box is changed by Space,
+  // its focus moved there with no press (a focus(), as smoke-reviewer.mjs section 2 moves focus to the search box).
+  // Review marks: unticked, the prompt's text grows to 24 names, so the bar's height changes under the open menu.
+  const opened3 = await openRegionByKey();
+  check("f4e. precondition: with the prompt up, Enter on the focused REGION funnel opens its menu by keyboard (one menu, REGION's, the funnel expanded, focus inside it, its left edge at the REGION header cell's)",
+    opened3.menus === 1 && opened3.column === 'region' && opened3.expanded === 'true' && opened3.focusInMenu && opened3.leftOff !== null && opened3.leftOff <= 2,
+    opened3);
+  await ev(`(() => { window.__bundle.keptMenu = document.querySelector('.studies-filter-menu'); document.querySelector('[data-find-key="import-marks"]')?.focus(); return true; })()`);
+  await watchTables();
+  const keyed = await pressBox('import-marks', () => cdp.key(' ', { typed: true }));
+  const keyedTables = await tablesAdded();
+  const redrawnMenu = await menuState();
+  console.log(`INFO  f4e. the REGION menu: opened at left ${opened3.menuLeft} (cell ${opened3.cellLeft}); after Space at left ${redrawnMenu.menuLeft} (cell ${redrawnMenu.cellLeft})`);
+  check('f4e. with that menu open, Space on import-marks rebuilds in full: exactly one .studies-table added to .studies-table-host (not the bar-only path), and the bar redrawn (a new <input>, unticked and focused, the prompt re-planned to Nothing to import, Import disabled)',
+    keyedTables.added === 1 && keyedTables.connected && keyed.redrawn && keyed.before === true && keyed.checked === false && keyed.focused
+      && keyed.prompt === nothing && keyed.importDisabled === true, { keyedTables, keyed });
+  check("f4e. and the open menu is drawn again under its column: a new menu node, the only one, hung from the table host, its left edge within 2 px of the REGION header cell's, the funnel expanded",
+    redrawnMenu.menus === 1 && redrawnMenu.column === 'region' && !redrawnMenu.kept && redrawnMenu.inHost && redrawnMenu.leftOff !== null
+      && redrawnMenu.leftOff <= 2 && redrawnMenu.expanded === 'true', redrawnMenu);
+  // Escape with focus on the funnel (closeMenuOnEscape, R11), not in the prompt, whose own Escape withdraws the import.
+  await ev(`(() => { document.querySelector(${js(REGION_FUNNEL)})?.focus(); return true; })()`);
+  await cdp.key('Escape');
+  await until(`!document.querySelector('.studies-filter-menu')`, 3000, 50);
+  const escaped = await menuState();
+  const promptEscaped = await text(PROMPT_TEXT);
+  check('f4e. Escape with focus on the REGION funnel closes the menu (none left, the funnel collapsed) and leaves the prompt up as it was',
+    escaped.menus === 0 && escaped.expanded === 'false' && promptEscaped === nothing, { escaped, promptEscaped });
+  await watchTables();
+  const back = await pressBox('import-marks', () => clickAt(labelOf('import-marks')));
+  const backTables = await tablesAdded();
+  check("f4e. a trusted click on import-marks' label with no menu open puts the box back (a new <input>, ticked and focused, the prompt as it was, Import enabled) and redraws only the bar (no .studies-table added)",
+    back.acted && back.redrawn && back.checked === true && back.focused && back.prompt === original && back.importDisabled === false && backTables.added === 0,
+    { back, backTables });
+  // A trusted click with the menu open: the press closes the menu before the box changes, so the change is the bar alone.
+  const reopened = await openRegionByKey();
+  await watchTables();
+  const clicked = await pressBox('import-comments', () => clickAt(labelOf('import-comments')));
+  const clickedTables = await tablesAdded();
+  const afterClick = await menuState();
+  check("f4e. with the menu open again, a trusted click on import-comments' label closes the menu on its press (R16: none left, the funnel collapsed), then the toggle redraws only the bar (no .studies-table added; a new <input>, unticked and focused)",
+    reopened.menus === 1 && reopened.column === 'region' && afterClick.menus === 0 && afterClick.expanded === 'false' && clickedTables.added === 0
+      && clicked.acted && clicked.redrawn && clicked.checked === false && clicked.focused && clicked.prompt === original,
+    { reopened, afterClick, clickedTables, clicked });
+  await pressBox('import-comments', () => clickAt(labelOf('import-comments')));
+
+  // f5. Cancel, against a new baseline: f4e's rebuilds are its own.
+  const controls5 = await promptControls();
+  const base5 = await watchQuiet();
+  check('f5. precondition: the prompt\'s controls are as they started (P21: four boxes ticked, Model results not, keep the newer pressed, Import enabled), and a new baseline is taken',
+    js(controls5) === js(P21) && base5, controls5);
+  const cancel5 = await clickAt('[data-find-key="import-cancel"]');
+  await until(`!document.querySelector(${js(PROMPT)})`, 3000, 50);
+  const after5 = await ev(`(() => {
+    const b = document.querySelector('[data-find-key="import-bundle"]');
+    return { prompt: Boolean(document.querySelector(${js(PROMPT)})), disabled: b ? b.disabled : null, focused: Boolean(b) && document.activeElement === b };
+  })()`);
+  const quiet5 = await quietNow();
+  check('f5. a trusted click on Cancel (import-cancel): the prompt is gone and Import bundle… (import-bundle) is enabled and focused; the table host untouched',
+    cancel5 && !after5.prompt && after5.disabled === false && after5.focused && untouched(quiet5), { after5, quiet5 });
+
+  // f6. The prompt again (importFrom rebuilds twice, as f3 counts), then a new baseline; the Parameters tab and back.
+  const again = await importFrom(bundle);
+  const base6 = await watchQuiet();
+  check(`f6. precondition: importFrom opens the prompt again ("${original}") and a new baseline is taken`, again.prompt === original && base6, again);
+  const toParameters = await clickAt('[data-param-key="tab-parameters"]');
+  await until(`import('./renderer/store.js').then((m) => m.getState().studiesTab === 'parameters')`, 3000, 50);
+  const toFind = await clickAt('[data-param-key="tab-find"]');
+  await until(`import('./renderer/store.js').then((m) => m.getState().studiesTab === 'find')`, 3000, 50);
+  const after6 = await ev(`(() => ({
+    prompt: Boolean(document.querySelector(${js(PROMPT)})), promptText: document.querySelector(${js(PROMPT_TEXT)})?.textContent ?? null,
+    exportBundle: Boolean(document.querySelector('[data-find-key="export-bundle"]')),
+    findShown: document.querySelector('[role="tabpanel"][aria-labelledby="studies-tab-find"]')?.classList.contains('is-hidden') === false,
+  }))()`);
+  const quiet6 = await quietNow();
+  check('f6. a trusted click on the Parameters tab, then on the Find tab: the prompt is withdrawn and the normal bar shows (export-bundle present, no prompt text); the table host untouched',
+    toParameters && toFind && !after6.prompt && after6.promptText === null && after6.exportBundle && after6.findShown && untouched(quiet6), { after6, quiet6 });
+
+  // f7. The import: 3 full rebuilds, its count painted in place at every step.
+  const offered7 = await importFrom(bundle);
+  const held7 = await ev(`(async () => {
+    const s = (await import('./renderer/store.js')).getState();
+    const ids = ${js(F_IDS)};
+    return { editor: s.levelEditor?.studyId ?? null, drafts: Object.keys(s.measurementDrafts ?? {}).filter((id) => ids.includes(id)), filmWindow: s.filmWindow?.studyId ?? null };
+  })()`);
+  check(`f7. precondition: the prompt is up again ("${original}") and no level editor, measurement draft or film window names a phase-f film (each would add one rebuild in step 6)`,
+    offered7.prompt === original && !F_IDS.includes(held7.editor) && held7.drafts.length === 0 && !F_IDS.includes(held7.filmWindow), { offered7, held7 });
+  // The store's toast emptied first: the toast log records a toast only when it differs from the last one it saw, and
+  // f8's import ends with the same sentence as this one.
+  await setStore(`{ toast: '' }`);
+  await clearToasts();
+  await watchTables();
+  await watchProgress();
+  const timed7 = await ev(`(async () => {
+    const m = await import('./renderer/screens/studies.js');
+    const store = await import('./renderer/store.js');
+    let toastAt = null;
+    const unsub = store.subscribe((s) => { if (toastAt === null && typeof s.toast === 'string' && s.toast.startsWith('Imported ')) toastAt = performance.now(); });
+    const t0 = performance.now();
+    try { await m.confirmImport(); } finally { unsub(); }
+    return { toastMs: toastAt === null ? null : Math.round(toastAt - t0), endMs: Math.round(performance.now() - t0) };
+  })()`);
+  console.log(`INFO  f7. the import of 24 merges: ${timed7.toastMs} ms from the call to the toast (${timed7.endMs} ms to its end)`);
+  const tables7 = await tablesAdded();
+  const progress7 = await progressSeen();
+  console.log(`INFO  f7. ${progress7.length} count texts recorded: ${js(progress7)}`);
+  const toasts7 = await toasts();
+  const leftover7 = await present('[data-find-key="import-progress"]');
+  check('f7. Import replaces .studies-table exactly 3 times (its start, step 6\'s state change, its finally) and .studies-table-host is still in the document',
+    tables7.added === 3 && tables7.connected, tables7);
+  check(`f7. Import toasts "${F_TOAST}"`, js(toasts7) === js([F_TOAST]), { toasts7, timed7 });
+  const firstWriting = progress7.findIndex((t) => t.startsWith('Writing'));
+  const lastMerging = progress7.findLastIndex((t) => t.startsWith('Merging'));
+  check('f7. every count the bar showed reads "Merging|Writing N of 24…", every Merging before every Writing, "Writing 0 of 24…" among them and the last "Writing 24 of 24…"; no import-progress group is left after',
+    progress7.length > 0 && progress7.every((t) => F_COUNT.test(t)) && lastMerging >= 0 && firstWriting > lastMerging
+      && progress7.includes('Writing 0 of 24…') && progress7.at(-1) === 'Writing 24 of 24…' && !leftover7, { progress7, leftover7 });
+  const badges7 = await badgesF();
+  check('f7. the 24 studies read Reviewed again', badges7.length === 24 && badges7.every((b) => b === 'Reviewed'), badges7);
+
+  // f8 (Review Focus 2). Away to Calibration and back while the import runs, in ONE evaluate: these merges make no
+  // /measure call, so a wait between leaving and returning would let the import end first and prove nothing.
+  const undone8 = await unmerge();
+  const offered8 = await importFrom(bundle);
+  check(`f8. precondition: made merges again and the prompt is up ("${original}")`, undone8.ok && offered8.prompt === original, { undone8, offered8 });
+  await setStore(`{ toast: '' }`);   // f7's toast was this same sentence (see f7)
+  await clearToasts();
+  await watchProgress();
+  const errorsBefore = cdp.errors.length;
+  const { busy, shown } = await ev(`(async () => {
+  const m = await import('./renderer/screens/studies.js');
+  const store = await import('./renderer/store.js');
+  window.__bundle.importing = m.confirmImport();
+  store.setState({ screen: 'calibration' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const busy = store.getState().flagsBusy;
+  store.setState({ screen: 'studies', studiesTab: 'find' });
+  const shown = document.querySelector('[data-find-key="import-progress"] .studies-progress-text')?.textContent ?? null;
+  return { busy, shown };
+})()`);
+  console.log(`INFO  f8. busy ${js(busy)}, shown ${js(shown)}`);
+  check("f8. the import was still running when the Studies screen came back (flagsBusy reads 'import')", busy === 'import', { busy, shown });
+  check('f8. the fresh Studies screen shows the current count at once ("Merging|Writing N of 24…")', typeof shown === 'string' && F_COUNT.test(shown), shown);
+  await ev('Promise.resolve(window.__bundle.importing).then(() => true)');
+  const toasts8 = await toasts();
+  const progress8 = await progressSeen();
+  console.log(`INFO  f8. ${progress8.length} count texts recorded: ${js(progress8)}`);
+  const errors8 = cdp.errors.slice(errorsBefore);
+  check(`f8. the import finishes with the toast "${F_TOAST}", no page error meanwhile, and every count recorded reads "Merging|Writing N of 24…"`,
+    js(toasts8) === js([F_TOAST]) && errors8.length === 0 && progress8.length > 0 && progress8.every((t) => F_COUNT.test(t)), { toasts8, errors8, progress8 });
+  const badges8 = await badgesF();
+  check('f8. the 24 studies read Reviewed', badges8.length === 24 && badges8.every((b) => b === 'Reviewed'), badges8);
+}
+
+// ---------------------------------------------------------------------------
+// Phase g: profile G, fresh (2026-12-17, bundle transfer safety; plan
+// docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md, Task 5; ruling PR4). Six segmented fixtures exported
+// together under a working name and renamed when complete (g1); exported again with a close attempted during it (g2);
+// g1's bundle copied and cut, two of its study folders deleted as a zip made before the export finished would leave it,
+// and its prompt with the read's count (g3); its import, the two missing films skipped by name (g4).
+
+const G_IDS = Array.from({ length: 6 }, (_, i) => `SP-${9440 + i}`);
+const G_FILES = Object.fromEntries(G_IDS.map((id) => [id, `transfer-safety-${id.slice(3)}.png`]));
+const G_NAMES = Object.values(G_FILES);
+const filmPathG = (id) => path.join(FILM_DIR_G, G_FILES[id]);
+// Each film its own grey (#606060, #646464, ... #747474) and caption, so each hashes apart.
+const shadeG = (i) => `#${(0x60 + 4 * i).toString(16).repeat(3)}`;
+const INCOMPLETE = ' (incomplete)';
+const READING_START = 'Reading the bundle…';
+const READING_COUNT = /^Reading \d+ of 6…$/;
+const MISSING_REASON = 'missing from the bundle folder';
+
+// A bundle's manifest file names, in manifest order; [] when it cannot be read.
+function manifestNames(bundle) {
+  try { return readBundleFolder(bundle).rows.map((r) => r.file_name); } catch (_error) { return []; }
+}
+const sameSet = (a, b) => a.length === b.length && js([...a].sort()) === js([...b].sort());
+
+async function phaseG() {
+  fs.rmSync(FILM_DIR_G, { recursive: true, force: true });
+  fs.rmSync(OUT_G, { recursive: true, force: true });
+  fs.mkdirSync(FILM_DIR_G, { recursive: true });
+  fs.mkdirSync(OUT_G, { recursive: true });
+  const before = await realIds();
+  check(`g. precondition: profile G (${USER_DATA}) is fresh, no real study in the library`, Array.isArray(before) && before.length === 0, before);
+  await setStore(`{ ack: true, screen: 'studies', studiesTab: 'find', query: '', paramSelected: [], openId: null, editing: false, levelEditor: null }`);
+  await installHelpers();
+
+  // g1. Six segmented fixtures, exported together.
+  const built = [];
+  for (const [i, id] of G_IDS.entries()) {
+    const film = await writeFilm(filmPathG(id), shadeG(i), `G${i}`);
+    if (await injectSegmented({ id, film, predictionId: `smoke-g-${id.slice(3)}`, fileName: G_FILES[id], filePath: filmPathG(id) })) built.push(id);
+  }
+  const ids1 = await realIds();
+  check('g1. precondition: six segmented fixtures (SP-9440-SP-9445), each measured by the real /measure, and nothing else in the library',
+    built.length === 6 && sameSet(ids1, G_IDS), { built, ids: ids1 });
+  const first = await exportAll(OUT_G, 6);
+  const bundle1 = first.bundle;
+  check(`g1. Export all toasts "Exported 6 studies to ${OUT_G}${path.sep}spine-contour-export-<date>-<time>"`,
+    Boolean(first.toast) && first.seen.length === 1, first.seen);
+  const listed1 = fs.readdirSync(OUT_G);
+  const names1 = bundle1 ? manifestNames(bundle1) : [];
+  console.log(`INFO  g1. ${OUT_G} holds ${js(listed1)}`);
+  check(`g1. ${OUT_G} holds that one folder and no name ending "${INCOMPLETE}"; its manifest lists the 6 films`,
+    Boolean(bundle1) && js(listed1) === js([path.basename(bundle1)]) && !listed1.some((name) => name.endsWith(INCOMPLETE)) && sameSet(names1, G_NAMES),
+    { listed1, names1 });
+  if (!bundle1) return;
+
+  // g2. A second export, with a close attempted during it: one evaluate, as d3's import, so the event lands while the
+  // export is in flight (its listener is added before its first await). The base name carries the clock minute, so this
+  // folder takes `-2` only when it falls in g1's minute: it is only required to differ from g1's.
+  await findTab();
+  await clearToasts();
+  const close = await ev(`(async () => {
+    const m = await import('./renderer/screens/studies.js');
+    const store = await import('./renderer/store.js');
+    const p = m.exportBundleTo(${js(OUT_G)});
+    const e = new Event('beforeunload', { cancelable: true });
+    dispatchEvent(e);
+    const r = { prevented: e.defaultPrevented, toast: store.getState().toast };
+    await p;
+    const after = new Event('beforeunload', { cancelable: true });
+    dispatchEvent(after);
+    r.afterPrevented = after.defaultPrevented;
+    r.finalToast = store.getState().toast;
+    return r;
+  })()`);
+  check(`g2. a beforeunload during the export is refused (defaultPrevented) with the toast "${WAIT_EXPORT}"`,
+    close.prevented === true && close.toast === WAIT_EXPORT, close);
+  const bundle2 = typeof close.finalToast === 'string' && exportedToast(OUT_G, 6).test(close.finalToast) ? close.finalToast.slice(exportedLead(6).length) : null;
+  check(`g2. the export still completes ("Exported 6 studies to ${OUT_G}${path.sep}spine-contour-export-<date>-<time>") in a folder other than g1's, and a beforeunload after it is not refused (the listener is gone)`,
+    Boolean(bundle2) && bundle2 !== bundle1 && close.afterPrevented === false, { close, bundle1 });
+  const listed2 = fs.readdirSync(OUT_G);
+  const names2 = bundle2 ? manifestNames(bundle2) : [];
+  console.log(`INFO  g2. ${OUT_G} holds ${js(listed2)}`);
+  check(`g2. both folders hold a manifest.json listing the 6 films, and ${OUT_G} holds no name ending "${INCOMPLETE}"`,
+    Boolean(bundle2) && listed2.includes(path.basename(bundle1)) && listed2.includes(path.basename(bundle2)) && !listed2.some((name) => name.endsWith(INCOMPLETE))
+      && sameSet(manifestNames(bundle1), G_NAMES) && sameSet(names2, G_NAMES),
+    { listed2, names1: manifestNames(bundle1), names2 });
+
+  // g3. The cut bundle: g1's copied to OUT_G/cut, then the study folders of its 2nd and 5th manifest rows deleted.
+  const cut = path.join(OUT_G, 'cut');
+  fs.cpSync(bundle1, cut, { recursive: true });
+  const rows = readBundleFolder(cut).rows;
+  const gone = rows.length === 6 ? [rows[1], rows[4]] : [];
+  for (const r of gone) fs.rmSync(path.join(cut, r.dir), { recursive: true, force: true });
+  const kept = rows.filter((r) => !gone.includes(r));
+  const missingNames = gone.map((r) => r.file_name);
+  check("g3. precondition: g1's bundle copied to cut, the study folders of its 2nd and 5th manifest rows deleted, the other four there",
+    gone.length === 2 && gone.every((r) => !fs.existsSync(path.join(cut, r.dir))) && kept.length === 4 && kept.every((r) => fs.existsSync(path.join(cut, r.dir, 'study.json'))),
+    { rows: rows.map((r) => [r.dir, r.file_name]), missingNames });
+  if (gone.length !== 2) return;
+  const removed = await removeStudiesById(G_IDS);
+  const left = await realIds();
+  check('g3. precondition: the six studies removed from the library (removeStudiesById), no real study left', Array.isArray(left) && left.length === 0, { removed, left });
+
+  // As f3: the Find tab first (its fresh paramSelected is a rebuild of its own), then the observers, then the import.
+  // importFrom is not used here: its findTab() would add a rebuild while the observers run.
+  await findTab();
+  await watchTables();
+  await watchProgress();
+  await clearToasts();
+  await viaScreen(`m.importBundleFrom(${js(cut)})`);
+  const prompt3 = await text(PROMPT_TEXT);
+  const opening = await tablesAdded();
+  const counts = await progressSeen();
+  console.log(`INFO  g3. ${counts.length} count texts recorded: ${js(counts)}`);
+  const expected3 = promptText(cut, { add: 4, missing: 2 });
+  check(`g3. importBundleFrom: the prompt reads "${expected3}"`, prompt3 === expected3, { prompt: prompt3, toasts: await toasts() });
+  check('g3. importBundleFrom replaces .studies-table exactly 2 times (its start and its finally) and .studies-table-host is still in the document',
+    opening.added === 2 && opening.connected, opening);
+  check(`g3. the counts the bar showed while the bundle was read start with "${READING_START}" and include "Reading 6 of 6…", and each reads "${READING_START}" or "Reading N of 6…"`,
+    counts[0] === READING_START && counts.includes('Reading 6 of 6…') && counts.every((t) => t === READING_START || READING_COUNT.test(t)), counts);
+  if (prompt3 !== expected3) return;
+
+  // g4. The import: the four films added, the two missing ones skipped by name in manifest order.
+  const toast4 = `Imported 4 studies, merged 0, skipped 2 (${MISSING_REASON}: ${missingNames.join(', ')})`;
+  const done4 = await confirm();
+  check(`g4. Import toasts "${toast4}"`, js(done4) === js([toast4]), done4);
+  const library = await ev(`import('./renderer/store.js').then((m) => m.getState().studies.filter((s) => s.source === 'real').map((s) => ({ id: s.id, fileName: s.fileName, filePath: s.filePath })))`);
+  console.log(`INFO  g4. the library: ${js(library.map((s) => [s.id, s.fileName]))}`);
+  check('g4. the library holds the four films the cut bundle still had (by file name, each film inside the cut bundle) and neither missing film',
+    sameSet(library.map((s) => s.fileName), kept.map((r) => r.file_name)) && library.every((s) => isInside(s.filePath, cut)),
+    library);
+}
+
+// ---------------------------------------------------------------------------
 // Cleanup (ruling S34). Every phase resets the store keys it touched and drops its helper.
 
 const RESET = `{ editing: false, levelEditor: null, selection: null, screen: 'studies', studiesTab: 'find', openId: null, query: '', paramSelected: [] }`;
@@ -1569,7 +2217,14 @@ async function removeStudiesById(ids) {
   })()`);
 }
 
-const dropHelpers = () => ev('(() => { if (window.__bundle?.unsub) window.__bundle.unsub(); delete window.__bundle; return true; })()');
+// (2026-12-16) Phase f's observers stop with the helper.
+const dropHelpers = () => ev(`(() => {
+  const b = window.__bundle;
+  for (const name of ['progressObserver', 'tableObserver', 'quietObserver']) b?.[name]?.disconnect();
+  if (b?.unsub) b.unsub();
+  delete window.__bundle;
+  return true;
+})()`);
 
 async function cleanup() {
   if (PHASE === 'a') {
@@ -1599,6 +2254,32 @@ async function cleanup() {
     const records = fs.existsSync(LABELS) ? fs.readdirSync(LABELS).filter((name) => stems.some((stem) => name.startsWith(stem))) : [];
     for (const name of [...(removed?.labels ?? []), ...records]) fs.rmSync(path.join(LABELS, name), { force: true });
     for (const folder of [FILM_DIR_D, OUT_D]) fs.rmSync(folder, { recursive: true, force: true });
+  } else if (PHASE === 'f') {
+    // (2026-12-16) The same for phase f's 24, once an import f8 started has ended (a failing check can leave it running).
+    await ev('Promise.resolve(window.__bundle?.importing).then(() => true, () => true)');
+    const removed = await removeStudiesById(F_IDS);
+    for (const id of F_IDS) {
+      for (const file of [`${id}.json`, `${id}.json.import-backup`]) fs.rmSync(path.join(PREDICTIONS, file), { force: true });
+    }
+    const stems = F_IDS.map((id) => path.parse(F_FILES[id]).name);
+    const records = fs.existsSync(LABELS) ? fs.readdirSync(LABELS).filter((name) => stems.some((stem) => name.startsWith(stem))) : [];
+    for (const name of [...(removed?.labels ?? []), ...records]) fs.rmSync(path.join(LABELS, name), { force: true });
+    for (const folder of [FILM_DIR_F, OUT_F]) fs.rmSync(folder, { recursive: true, force: true });
+  } else if (PHASE === 'g') {
+    // (2026-12-17) Phase g's six, if still there, and the four its import added: those take their ids from nextId
+    // (SP-1000-SP-1003 on a fresh profile), not from G_IDS, so they are found by phase g's film names, as phases b and c
+    // find B's imports (removeOurStudies). Their sidecars, records, the films and the bundles go with them.
+    const imported = await ev(`import('./renderer/store.js').then((m) => m.getState().studies
+      .filter((s) => s.source === 'real' && ${js(G_NAMES)}.includes(s.fileName)).map((s) => s.id))`);
+    const ids = [...new Set([...G_IDS, ...(imported ?? [])])];
+    const removed = await removeStudiesById(ids);
+    for (const id of ids) {
+      for (const file of [`${id}.json`, `${id}.json.import-backup`]) fs.rmSync(path.join(PREDICTIONS, file), { force: true });
+    }
+    const stems = G_NAMES.map((name) => path.parse(name).name);
+    const records = fs.existsSync(LABELS) ? fs.readdirSync(LABELS).filter((name) => stems.some((stem) => name.startsWith(stem))) : [];
+    for (const name of [...(removed?.labels ?? []), ...records]) fs.rmSync(path.join(LABELS, name), { force: true });
+    for (const folder of [FILM_DIR_G, OUT_G]) fs.rmSync(folder, { recursive: true, force: true });
   }
   await dropHelpers();
 }
@@ -1607,7 +2288,7 @@ async function cleanup() {
 
 let crashed = null;
 try {
-  if (!['a', 'b', 'c', 'd', 'e'].includes(PHASE)) throw new Error(`SMOKE_PHASE must be a, b, c, d or e, not ${PHASE}`);
+  if (!['a', 'b', 'c', 'd', 'e', 'f', 'g'].includes(PHASE)) throw new Error(`SMOKE_PHASE must be a, b, c, d, e, f or g, not ${PHASE}`);
   await until(`document.querySelector('#app')?.childElementCount > 0`, 30000);
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1100, deviceScaleFactor: 1, mobile: false });
   await cdp.send('Page.bringToFront');
@@ -1615,7 +2296,9 @@ try {
   else if (PHASE === 'b') await phaseB();
   else if (PHASE === 'c') await phaseC();
   else if (PHASE === 'd') await phaseD();
-  else await phaseE();
+  else if (PHASE === 'e') await phaseE();
+  else if (PHASE === 'f') await phaseF();
+  else await phaseG();
 } catch (error) {
   crashed = error;
   check('the suite ran to the end without throwing', false, String(error?.stack ?? error));

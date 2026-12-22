@@ -7,10 +7,9 @@ from backend.models import models
 from backend.tests.unit.test_partial_prediction import frame
 
 
-@pytest.mark.parametrize('model', ['unet', 'hrnet'])
 @pytest.mark.parametrize('s1', [False, True])
 @pytest.mark.parametrize('shape', [(768, 768), (1200, 600)])
-def test_localizer_off_reads_full_extent_once_and_keeps_partial_anatomy(monkeypatch, model, s1, shape):
+def test_localizer_off_reads_full_extent_once_and_keeps_partial_anatomy(monkeypatch, s1, shape):
     seen, events = [], []
     image = np.random.default_rng(3).integers(0, 255, shape, np.uint8)
     def forbidden(*_):
@@ -21,15 +20,13 @@ def test_localizer_off_reads_full_extent_once_and_keeps_partial_anatomy(monkeypa
     if s1:
         prediction['s1'] = np.array([[320., 610.], [410., 605.]])
         prediction['s1_confidence'] = .99
-    def read(canvas, choice, femoral_image):
-        seen.append((canvas, choice))
+    def read(canvas, femoral_image):
+        seen.append(canvas)
         return prediction
     monkeypatch.setattr(models, '_read_frame', read)
     with runtime.session(runtime.parse_options(crop_localizer=False), events.append):
-        result = models.spinopelvic_prediction(image, models={'vertebrae': model})
+        result = models.spinopelvic_prediction(image)
     assert len(seen) == 1
-    assert seen[0][1]['s1'] == 'keypointrcnn'
-    assert seen[0][1]['femoral'] == 'unet'
     assert list(result['landmarks']['vertebrae']) == ['L1']
     assert (result['landmarks']['S1']['superior'] is not None) == s1
     assert result['framing']['window'] == [0, 0, shape[1], shape[0]]

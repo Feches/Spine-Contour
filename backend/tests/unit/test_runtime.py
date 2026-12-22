@@ -76,10 +76,10 @@ def test_one_model_resident_in_low_memory_and_s1_is_reused_across_search_windows
     monkeypatch.setattr(models, '_load_model', load)
     monkeypatch.setattr(models, '_resident_key', None)
     with runtime.session(runtime.parse_options('low-memory', 1)):
-        for kind in ['s1', 's1', 's1', 'femoral', 'vertebra', 'hrnet']:
+        for kind in ['s1', 's1', 's1', 'femoral', 'hrnet']:
             assert models._infer(kind, lambda _: np.zeros(1), 'Testing').shape == (1,)
         models.release_models()
-    assert loaded == ['s1', 'femoral', 'vertebra', 'hrnet']
+    assert loaded == ['s1', 'femoral', 'hrnet']
     assert all(ref() is None for ref in references)
 
 

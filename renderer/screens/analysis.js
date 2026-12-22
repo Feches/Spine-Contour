@@ -9,7 +9,7 @@ import {
 } from '../api.js';
 import { showToast } from '../components/toast.js';
 import { toCsv } from '../data/csv.js';
-import { loadStudyImages, disposeStudyImages, thumbnailDataUri, bitmapFromBase64, imagesFromRaw } from '../viewer/canvas.js';
+import { loadStudyImages, decodeStoredImages, disposeStudyImages, thumbnailDataUri, bitmapFromBase64, imagesFromRaw } from '../viewer/canvas.js';
 import { cropRaw, defaultWindow, rawFromDecoded } from '../viewer/window-level.js';
 import { normalizeMarks, regionForMarks } from '../data/crop-marks.js';
 import { mountViewer, recordPrediction, forgetPrediction, getPrediction, commitGeometry, replaceMeasured } from '../components/viewer.js';
@@ -38,7 +38,7 @@ import {
 } from '../data/hand-merge.js';
 import { measureRequest, measuredGeometry } from '../data/measure-request.js';
 import { appVersion } from '../data/label-record.js';
-import { findNeighbour, findPosition } from '../data/find.js';
+import { findNeighbour, findPosition, findOrder } from '../data/find.js';
 import { FRESH_VIEW } from '../data/demo-visibility.js';
 import {
   cleanFlags, flagsInUse, flagChoices, FLAGS_MAX, startFlagEdit, flagEditText, flagEditAdd, flagEditRemove,
@@ -69,6 +69,18 @@ export function positionLabel({ index, count }) {
   return `${index === null ? '–' : index} / ${count}`;
 }
 
+// (Issue #82) The Find list's order as it stood when the open study was opened, so a change made to the film here that
+// moves it in a sorted list does not change which rows are next and previous (data/find.js findNeighbour).
+let opened = { id: null, order: null };
+subscribe((state) => {
+  if (state.screen !== 'analysis') opened = { id: null, order: null };
+  else if (state.openId !== opened.id) opened = { id: state.openId, order: findOrder(state).map((study) => study.id) };
+});
+
+function neighbour(live, step) {
+  return findNeighbour(live, live.openId, step, opened.id === live.openId ? opened.order : null);
+}
+
 // (2026-10-19) Opens the row before (`step` -1) or after (`step` 1) the open study in the Find list's order -- its
 // search, its workspace, folder and status filters and its column sort (data/find.js findNeighbour) -- with the fresh
 // view every opener gives a study (FRESH_VIEW, the data copy of screens/studies.js's). openId is a key of this screen's
@@ -78,7 +90,7 @@ export function positionLabel({ index, count }) {
 export function openNeighbour(step) {
   const live = getState();
   if (live.screen !== 'analysis' || live.editing) return false;
-  const next = findNeighbour(live, live.openId, step);
+  const next = neighbour(live, step);
   if (!next) return false;
   setState({ openId: next.id, ...FRESH_VIEW });
   return true;
@@ -200,7 +212,7 @@ const runsByStudy = new Map();
 // the time, in one update; the toast and the batch outcome keep the raw message.
 function withProcessingFailure(studies, studyId, addedAt, reason) {
   return studies.map((item) => item.id === studyId && item.addedAt === addedAt
-    ? { ...item, processingError: failureReason(reason), processingErrorAt: new Date().toISOString() } : item);
+    ? { ...item, processingError: failureReason(reason), processingErrorAt: new Date().toISOString(), handEmpty: false } : item);
 }
 
 function markProcessingFailure(studyId, addedAt, reason) {
@@ -703,7 +715,7 @@ export async function segmentStudy(studyId, { batch = false } = {}) {
           calibration: preferReviewedCalibration(response.calibration, calibrationForStudy(s)), thumbnail,
           // A re-run replaces every number a review was made over (studies-table spec 2026-09-10, section 8.4, site 1),
           // so the mark goes unless the review test above kept it (plan 2026-12-12 Task 6, HW2).
-          reviewedAt: keep ? s.reviewedAt : null, processingError: null, processingErrorAt: null }
+          reviewedAt: keep ? s.reviewedAt : null, processingError: null, processingErrorAt: null, handEmpty: false }
         : s)),
     }));
     forgetLevelEditor(studyId);
@@ -1051,8 +1063,9 @@ export async function imageFacts(images) {
 
 /**
  * (Plan 2026-12-12 Task 6, for Task 10's import) The image facts of the stored result on disk, with its geometry: the
- * study's sidecar read with loadPrediction and decoded for this call alone, its facts taken (imageFacts), then every
- * bitmap it decoded closed. The image cache is never read or written, no viewer is handed anything, and the sidecar is
+ * study's sidecar read with loadPrediction and decoded for this call alone, without the viewer's overlay, its facts
+ * taken (imageFacts), then every bitmap it decoded closed. The image cache is never read or written, no viewer is
+ * handed anything, and the sidecar is
  * taken as it is on disk, never checked against the study's result (predictionMatchesStudy): the caller compares what
  * it needs. Rejects when there is no sidecar.
  * @param {string} studyId
@@ -1062,7 +1075,7 @@ export async function imageFacts(images) {
 export async function storedImageFacts(studyId) {
   const sidecar = await loadPrediction(studyId);
   if (!sidecar) throw new Error(SAVED_FILM_MISSING);
-  const images = await loadStudyImages(sidecar);
+  const images = await decodeStoredImages(sidecar);
   try {
     return { ...(await imageFacts(images)), geometry: sidecar.geometry ?? null };
   } finally {
@@ -1377,7 +1390,7 @@ export function render(state) {
     setState({ editing: false, selection: null, selectedLevel: null, levelEditor: null,
       studies: live.studies.map(s => s.id === open.id ? { ...s, ...patch,
         geometry: null, measurements: null, qc: null, reviewedAt: null, predictionId: null,
-        processingError: null, processingErrorAt: null, regionHints: 'regionHints' in patch ? patch.regionHints : 'region' in patch ? null : s.regionHints ?? null } : s),
+        processingError: null, processingErrorAt: null, handEmpty: false, regionHints: 'regionHints' in patch ? patch.regionHints : 'region' in patch ? null : s.regionHints ?? null } : s),
       cropMarks: null });
     // (2026-10-10) The film type the levels were opened for is gone; a stashed editor goes too.
     forgetLevelEditor(open.id);
@@ -1724,8 +1737,8 @@ export function render(state) {
     if (!sameConfidenceKey(navKey, lastNav)) {
       lastNav = navKey;
       const place = findPosition(live, open.id);
-      const before = findNeighbour(live, open.id, -1);
-      const after = findNeighbour(live, open.id, 1);
+      const before = neighbour(live, -1);
+      const after = neighbour(live, 1);
       position.textContent = positionLabel(place);
       position.title = place.index === null
         ? `Not in the Find list under its current filters, which show ${place.count} ${place.count === 1 ? 'study' : 'studies'}`

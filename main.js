@@ -6,10 +6,11 @@ const net = require('node:net');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { readStudyStore, writeStudyStore, readJsonOrNull, writeJsonAtomic, readJsonStatus, predictionFactsStatus, backupFile, settleBackup, settleLists } = require('./store-io.js');
-const { isStudyId, isLabelFileName, exportBundle, readBundle, hashFiles, placeImport } = require('./bundle-io.js');
+const { isStudyId, isLabelFileName, exportBundle, readBundle, throttledProgress, hashFiles, placeImport } = require('./bundle-io.js');
 const { scanFolder } = require('./scan-folder.js');
-const { postForm, normalizePerformance, normalizeProcessors } = require('./backend-client.cjs');
+const { postForm, normalizePerformance, normalizeProcessors, measureGeometry } = require('./backend-client.cjs');
 const { createCalibrationStore } = require('./calibration-io.js');
+const { createTrainingManager } = require('./training-manager.cjs');
 
 // buildChannel is injected by electron-builder.preview.yml via extraMetadata.
 // It is absent in development and in production builds, so both fall through
@@ -61,6 +62,20 @@ function labelPath(name) {
   if (!isLabelFileName(name)) throw new Error('Invalid label file name.');
   return path.join(app.getPath('userData'), 'labels', name);
 }
+
+// (Model training tab) The optional training runtime, its runs and the fine-tuned models in use; see
+// training-manager.cjs. A packaged app carries the trainer's Python sources beside the backend binary
+// (extraResources `training-src`); development runs them from the repository and can start from its weights.
+const training = createTrainingManager({
+  userData: app.getPath('userData'),
+  sourceRoot: app.isPackaged ? path.join(process.resourcesPath, 'training-src') : __dirname,
+  bundledWeights: app.isPackaged ? null : path.join(__dirname, 'backend', 'weights'),
+  labelPath,
+  python: !app.isPackaged && process.env.SPINE_CONTOUR_TRAINING_PYTHON ? process.env.SPINE_CONTOUR_TRAINING_PYTHON : null,
+  onChange: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('training-changed', training.status());
+  },
+});
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const APP_ICON = path.join(__dirname, 'assets', 'branding', 'spinecontour-mark-dark.png');
@@ -226,20 +241,39 @@ ipcMain.handle('predict', async (event, request) => {
 
 // (Final review FW-3) Bounded like /processors and /decode, so a stalled backend cannot hold an import's measuring pass,
 // a re-run or the editor's measure queue for ever: each of those already turns a rejection into its own per-film
-// failure. A minute, so a slow machine is not cut off.
+// failure. The minute lives in MEASURE_TIMEOUT_MS. The call goes through node:http because Electron 44's global fetch
+// costs about 14 ms a call in the main process (design 2026-12-15, part C); the rejections keep fetch's wording.
 ipcMain.handle('measure', async (_event, geometry) => {
   if (!backendBaseUrl) throw new Error('The bundled backend is not ready.');
-  const response = await fetch(`${backendBaseUrl}/measure`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(geometry),
-    signal: AbortSignal.timeout(60000),
+  return measureGeometry({ baseUrl: backendBaseUrl, geometry });
+});
+
+// (Model training tab) Every handler resolves the manager's whole status, which the tab renders from.
+ipcMain.handle('training-status', () => training.refresh());
+ipcMain.handle('training-install', (_event, backend) => training.installRuntime(backend));
+ipcMain.handle('training-download-base', (_event, target) => training.downloadBase(target));
+ipcMain.handle('training-import-base', async (_event, target) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose the starting weights', properties: ['openFile'],
+    filters: [{ name: 'Model weights', extensions: ['pt'] }],
   });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `Measurement update failed with status ${response.status}.`);
-  }
-  return response.json();
+  if (result.canceled || result.filePaths.length === 0) return training.status();
+  return training.importBase(target, result.filePaths[0]);
+});
+ipcMain.handle('training-start', (_event, request) => training.start(request));
+ipcMain.handle('training-cancel', () => training.cancel());
+ipcMain.handle('training-delete-run', (_event, runId) => training.deleteRun(runId));
+// Switching a model restarts the inference backend, which reads the active models once at start. Refused
+// while a film is processing: its request would die with the old process.
+ipcMain.handle('training-activate', async (_event, target, runId) => {
+  if (predictions.size > 0) throw new Error('Wait for processing to finish before switching models.');
+  await training.activate(target, runId ?? null);
+  await restartBackend();
+  return training.status();
+});
+ipcMain.handle('training-open-folder', async () => {
+  await fsPromises.mkdir(training.status().folder, { recursive: true });
+  await shell.openPath(training.status().folder);
 });
 
 // http and https as before, plus a bare mailto: for the landing gate's contact address. The
@@ -482,9 +516,12 @@ ipcMain.handle('export-bundle', async (_event, request) => {
 // manifest.json, each study.json and each label record are parsed and returned; sidecars and calibrations are parsed
 // to be checked and dropped (ruling S38), films only checked for, so the renderer never sees their bytes. A folder
 // that is not a bundle rejects with readBundle's own sentence.
-ipcMain.handle('read-bundle', async (_event, dir) => {
+ipcMain.handle('read-bundle', async (event, dir) => {
   if (typeof dir !== 'string' || dir.length === 0) throw new Error('The folder was not found.');
-  return readBundle(dir);
+  const onProgress = throttledProgress((done, total) => {
+    if (!event.sender.isDestroyed()) event.sender.send('bundle-read-progress', { done, total });
+  }, 100);
+  return readBundle(dir, { onProgress });
 });
 
 // The library's own films, hashed so an import can match a study by content (plan PB3). Each film is streamed, never
@@ -679,7 +716,8 @@ async function startBackend() {
   backendProcess = spawn(launch.command, launch.args, {
     cwd: launch.cwd,
     env: { ...process.env, PYTHONUNBUFFERED: '1',
-      SPINE_CONTOUR_MODEL_CACHE: path.join(app.getPath('userData'), 'onnx-cache') },
+      SPINE_CONTOUR_MODEL_CACHE: path.join(app.getPath('userData'), 'onnx-cache'),
+      SPINE_CONTOUR_MODEL_OVERRIDES: training.activeFile },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   backendProcess.once('error', (error) => {
@@ -687,8 +725,10 @@ async function startBackend() {
   });
   backendProcess.stdout.on('data', (chunk) => console.log(`[backend] ${chunk.toString().trimEnd()}`));
   backendProcess.stderr.on('data', (chunk) => console.error(`[backend] ${chunk.toString().trimEnd()}`));
+  const started = backendProcess;
   backendProcess.once('exit', (code) => {
-    if (!quitting && mainWindow) {
+    // A process this app stopped on purpose (a model switch restarts the backend) is not a failure.
+    if (!quitting && mainWindow && !started.stoppedOnPurpose) {
       dialog.showErrorBox('Spine-Contour backend stopped', `The bundled backend exited with code ${code}.`);
     }
   });
@@ -696,9 +736,20 @@ async function startBackend() {
 }
 
 function stopBackend() {
+  if (backendProcess) backendProcess.stoppedOnPurpose = true;
   if (backendProcess && backendProcess.exitCode === null) backendProcess.kill();
   backendProcess = null;
   backendBaseUrl = null;
+}
+
+let backendRestart = null;
+function restartBackend() {
+  backendRestart = (backendRestart ?? Promise.resolve()).catch(() => {}).then(async () => {
+    stopBackend();
+    backendStartupError = null;
+    await startBackend();
+  });
+  return backendRestart;
 }
 
 app.whenReady().then(async () => {
@@ -724,6 +775,7 @@ app.whenReady().then(async () => {
 // its beforeunload listener, and the quit with it, and its measuring calls still need the backend.
 app.on('will-quit', () => {
   quitting = true;
+  training.shutdown();
   stopBackend();
 });
 

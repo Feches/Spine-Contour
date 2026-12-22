@@ -67,9 +67,9 @@ preload.js                        contextBridge surface; grew in plans 05–06
 store-io.js                       (plan 05) disk I/O for the study store and the prediction sidecars — CommonJS
 bundle-io.js                      (2026-10-15, annotation bundles) the bundle's file I/O and the three path validators
                                   (isStudyId and isLabelFileName, which main.js imports for its sidecar and label paths;
-                                  isSafeName, the bundle code's own); exportBundle, readBundle, hashFiles, placeImport —
-                                  CommonJS, required only by main.js, imports store-io.js; listed in BOTH
-                                  electron-builder allowlists
+                                  isSafeName, the bundle code's own); exportBundle, readBundle, hashFiles, placeImport;
+                                  (2026-12-17) FOLDER_MISSING, WORKING_SUFFIX and throttledProgress — CommonJS, required
+                                  only by main.js, imports store-io.js; listed in BOTH electron-builder allowlists
 scan-folder.js                    (plan 06) recursive film discovery for the Workspace folder scan — CommonJS, node:fs only,
                                   required by main.js; listed in BOTH electron-builder allowlists
 tools/smoke/                      (plan 05) CDP smoke harness: launch.mjs, cdp-lib.mjs, cdp.mjs, smoke-*.mjs — dev only, not packaged
@@ -169,7 +169,11 @@ renderer/                         (new)
   components/clinical-data.js     drawer; exports mountClinicalData(host) → {update} (plan 06) — rows from
                                   visibleStudies(state), [open] until plan 07; a Study group of four cells (2026-09-07, spec §9)
   components/toast.js             showToast(message), render(state); toastDuration(text) (2026-09-08): 2.2 s to forty characters,
-                                  then 40 ms per character, capped at 8 s, for every toast
+                                  then 40 ms per character, capped at 8 s, for every toast; (2026-12-17, bundle transfer
+                                  safety, ruling R10) showToast(message, { sticky }): a sticky toast arms no timer and goes
+                                  when clicked (dismissToast) or replaced; state.toastSticky, in router.js TOAST_KEYS, tells
+                                  render (toastProps) to add `.toast-sticky` and the click; exportBundleTo's rename-failed
+                                  toast is the one sticky caller
   components/checkbox.js          (2026-09-08) checkbox({key, keyAttr, label, checked, note, ariaLabel, indeterminate, onChange, onClick})
                                   — the tick box both Studies tabs build; keyAttr is data-param-key (grid) or data-find-key (list)
   components/status-badge.js      (2026-09-10) statusBadge(status, title), unsupportedViewBadge(view) — the one badge both screens
@@ -249,8 +253,8 @@ renderer/                         (new)
                                   comment; pure
   data/bundle.js                  (2026-10-15, annotation bundles) the planner: BUNDLE_SCHEMA, bundleFolderName, studyFolderName,
                                   localFilmHash, planExport, exportMessage, planImport, applyImport, importPromptText, importMessage,
-                                  nothingToImportMessage; imports only data/persistence.js, data/label-record.js and data/labels.js;
-                                  pure (the 2026-10-15 bundle amendment below)
+                                  nothingToImportMessage, (2026-12-17) FOLDER_MISSING; imports only data/persistence.js,
+                                  data/label-record.js and data/labels.js; pure (the 2026-10-15 bundle amendment below)
   data/contours.js                (2026-10-10) a level's outline in the label mask (traceLabel, simplify, levelContours), for the
                                   record's contour; pure
 
@@ -490,7 +494,8 @@ a draw function must blank a layer, never freeze the application.
   fields: [],               // string[] active clinical field names — seeded at bootstrap with
                             // clinicalFieldNames(studies) (plan 06); session-only otherwise
   dataOpen: true,
-  toast: ''
+  toast: '',
+  toastSticky: false        // (2026-12-17, ruling R10) true while the toast up is sticky; written only by components/toast.js
 }
 ```
 
@@ -518,7 +523,7 @@ export async function readCsv(filePath)         // → string  (raw text)
 export async function deletePrediction(id)      // → void   (plan 06) removes predictions/<id>.json; ENOENT is not an error; rejects for the session after disablePersistence
 export async function saveCsv(request)          // → string|null  absolute path, null if cancelled
 export async function openExternal(url)         // → void
-export async function exportBundle(request)     // → {path, written, filmsMissing, notRead}   (2026-10-15) request {parent, name, entries, appVersion}; writes only inside the folder the person chose
+export async function exportBundle(request)     // → {path, written, filmsMissing, notRead, renamed, finalName}   (2026-10-15) request {parent, name, entries, appVersion}; writes only inside the folder the person chose; (2026-12-17) written under `<name> (incomplete)` and renamed when complete
 export async function readBundle(dir)           // → {manifest, entries}   (2026-10-15) reads a bundle folder; rejects when it is not one or is newer
 export async function hashFilms(paths)          // → {[path]: string|null}   (2026-10-15) SHA-256 hex of each film, null when unreadable; at most 500 paths
 export async function importBundle(request)     // → {placed, skipped, failed}   (2026-10-15) request {dir, actions}; the one bundle function gated by assertWritable (rejects after disablePersistence)
@@ -1092,7 +1097,8 @@ Binding on the same terms as the rest of this document.
 **`state.models`** — `{vertebrae: 'unet'|'hrnet', femoral: 'unet', s1: 'keypointrcnn'}`,
 session state like `theme`, initial value in `renderer/data/models.js`'s `DEFAULT_MODELS`.
 Only `vertebrae` has more than one offered value. The sidebar's Settings panel is its one
-writer; `'models'` is in the router's sidebar key set.
+writer; `'models'` is in the router's sidebar key set. (Superseded 2026-12-21, 1.11.0: `vertebrae`
+is `'hrnet'` only, each structure offers one id and nothing writes the key; see the last amendment.)
 
 **`predict(request)`** additionally takes `models: state.models`. `main.js` forwards each
 string as the form field `vertebra_model` / `femoral_model` / `s1_model`; the backend fills
@@ -1202,7 +1208,7 @@ channel now reports real work. No timed stage labels or guessed whole-job percen
   total inference deadline. Two-second backend heartbeats keep healthy long jobs alive.
   Backend startup allows ten minutes, with bounded health probes. Standalone calibration
   uses `/calibrate-stream` with the same heartbeat/idle policy. Low-memory OCR allows sixty seconds per pass (standard: eight).
-- Preload exposes `onPredictionProgress(callback) → unsubscribe`, `cancelPredict(id)`,
+- Preload exposes `onPredictionProgress(callback) → unsubscribe`, (2026-12-17) `onBundleReadProgress(callback) → unsubscribe` (the callback gets one `{ done, total }`), `cancelPredict(id)`,
   `loadPerformance()`, `savePerformance(settings)`. `predict` optionally takes `requestId`.
   The main process owns the loopback connection and cancellation; renderer CSP is unchanged.
 - Inference/calibration jobs share a serialized worker lock around process-wide Torch
@@ -1850,9 +1856,12 @@ local file I/O through native pickers and make no network call (B9).
 
 **`bundle-io.js`** (root, CommonJS; `node:fs`, `node:fs/promises`, `node:crypto`, `node:stream`, `node:stream/promises`,
 `node:path`; imports `writeJsonAtomic` and `readJsonOrNull` from `store-io.js`; required only by `main.js`; **listed in
-both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLabelFileName`, `isSafeName`,
-`exportBundle`, `readBundle`, `hashFiles`, `placeImport`. Its `BUNDLE_SCHEMA` equals the renderer's, pinned by a test
-(S11). Every error it throws is a sentence a person can read: no errno code and no path.
+both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `FOLDER_MISSING`, `WORKING_SUFFIX`, `isStudyId`,
+`isLabelFileName`, `isSafeName`, `exportBundle`, `readBundle`, `throttledProgress`, `hashFiles`, `placeImport`
+(`FOLDER_MISSING`, `WORKING_SUFFIX` and `throttledProgress` since 2026-12-17). Its `BUNDLE_SCHEMA` equals the
+renderer's, pinned by a test (S11), and so does its `FOLDER_MISSING` (`folder missing`). `WORKING_SUFFIX` is
+` (incomplete)`, the working folder's suffix. Every error it throws is a sentence a person can read: no errno code and
+no path.
 
 - **The validators moved here** (PB1). `isStudyId(id)` is `/^SP-\d{4,}$/` with the number at least 1000 (the rule
   `main.js`'s `REAL_STUDY_ID` held), `isLabelFileName(name)` the bare `<name>.label.json` rule (`main.js`'s `LABEL_FILE`),
@@ -1864,10 +1873,17 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
   study's own `filePath` is read or written.
 - **`exportBundle({ parent, name, entries, appVersion, paths })`** takes `planExport`'s entries and the three absolute
   data folders, validates every entry before writing anything (a bad entry rejects `Invalid export entry.`), creates
-  `<parent>/<name>` with a non-recursive `mkdir` and, on EEXIST, `<name>-2`, `-3` … (S1), then per entry writes
+  `<parent>/<name>` with a non-recursive `mkdir` and, on EEXIST, `<name>-2`, `-3` … (S1) (2026-12-17: it creates
+  `<parent>/<candidate> (incomplete)`, skipping a candidate whose `<candidate>` is taken by a file or folder or whose
+  `(incomplete)` is; when the export is complete it renames to `<candidate>`, repeating that check before every rename,
+  retries included, so a candidate whose `(incomplete)` another export holds is passed over there too; EPERM, EACCES or
+  EBUSY is retried 5 times, 200 ms apart, per candidate; EEXIST, ENOTEMPTY or a target now taken moves on to the next;
+  when the rename cannot happen it resolves `renamed: false`, `path` the working folder, `finalName` the name to give it,
+  and never rejects for the rename), then per entry writes
   `study.json`, copies the sidecar, the record and the calibration reference when each exists and parses, and streams the
   film into `film/<fileName>` while hashing it (SHA-256 hex, the digest a model result stores as `source_sha256`). It
-  resolves `{ path, written, filmsMissing, notRead }`: `path` is the folder actually created. A film that is absent,
+  resolves `{ path, written, filmsMissing, notRead, renamed, finalName }`: `path` is the folder actually created (2026-12-17:
+  the final folder when `renamed`, else the working folder). A film that is absent,
   not a file, whose source will not open or whose study has no safe file name is listed in `filmsMissing`, leaves
   `film` and `film_sha256` null and does not stop the study (Review Focus 3, PB6, S4); a sidecar, record or reference
   that exists and cannot be read or parsed is listed in `notRead` and left out, named `<fileName> sidecar`, the record's
@@ -1877,17 +1893,23 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
   destination, a read that breaks off): `The film <name> could not be written to the bundle. Is the folder full or
   read-only?`, `The sidecar for <name> …`, `The label record <file> …`, `The calibration reference for <name> …`, the
   partial file removed. A partial folder is left without a manifest (PB6).
-- **`readBundle(dir)`** resolves `{ manifest, entries }`, one entry per manifest row in order, each `{ dir, manifest,
-  study, record, has: { prediction, calibration, film }, filmPath, problems }`: `study` and `record` are the parsed
+- **`readBundle(dir, { onProgress } = {})`** resolves `{ manifest, entries }`, one entry per manifest row in order, each `{ dir, manifest,
+  study, record, has: { prediction, calibration, film }, filmPath, model, problems }`: `model` is the sidecar's facts, or null when there is no readable sidecar or the entry is unsafe or missing; `study` and `record` are the parsed
   `study.json` and label record (null when unreadable), `has.prediction` and `has.calibration` say whether the sidecar
   and the reference are there AND parse as JSON objects (S38), `has.film` whether the film is there, `filmPath` is the
   film's absolute path only when the row names one and the file is there (S3). `problems` holds `unsafe path` (a row
-  with any path failing `isSafeName`, which is then not read at all), `study.json unreadable`, `label record
+  with any path failing `isSafeName`, which is then not read at all), (2026-12-17) `folder missing` (a safe row whose folder
+  is not a directory: nothing of it is read, same keys as the unsafe-path entry), `study.json unreadable`, `label record
   unreadable` (S12), `sidecar unreadable` or `calibration unreadable` (a named file that is there and does not parse,
   S38). It rejects `This folder is not a Spine Contour bundle.` for a missing, unparseable or schemaless manifest or one
   without a `studies` array, and `This bundle was written by a newer Spine Contour (schema <id>). Update the app to
   import it.` for another schema. Sidecars and references are parsed, checked and dropped, films only checked for:
-  none of them reaches the result (PB2).
+  none of them reaches the result (PB2). (2026-12-17) `onProgress(done, total)` is called with `(0, total)` once the
+  manifest validates, then `(i + 1, total)` after each row, the last call before the promise resolves; a throwing
+  callback is ignored; a refused manifest reports nothing.
+- **`throttledProgress(send, intervalMs, now)`** (2026-12-17) is pure: it returns `(done, total) => void`, forwarding the
+  first call, the last (`done === total`) and at most one per `intervalMs` between them. It never sets a timer, so
+  nothing follows `readBundle`'s reply.
 - **`hashFiles(paths)`** resolves `{ [path]: sha256 | null }`, streamed one file after another.
 - **`placeImport({ dir, actions, paths, saveCalibration })`**: per action `{ kind: 'add' | 'update', dir, id, prediction:
   'prediction.json' | null, deleteLocalPrediction, label: { from, to } | null, calibration: 'calibration.json' | null }`,
@@ -1906,8 +1928,8 @@ both electron-builder allowlists**). Exports `BUNDLE_SCHEMA`, `isStudyId`, `isLa
 
 | Channel | `preload.js` / `api.js` | Reads | Writes | Gate |
 |---|---|---|---|---|
-| `export-bundle` | `exportBundle(request)` | the data folders' sidecars, records and references; each study's film at its `filePath` | only inside `<parent>/<name>` | none: it writes outside the data folder |
-| `read-bundle` | `readBundle(dir)` | the manifest, each `study.json` and record; each sidecar and reference parsed and dropped (S38); presence of the film | nothing | none |
+| `export-bundle` | `exportBundle(request)` | the data folders' sidecars, records and references; each study's film at its `filePath` | only inside `<parent>/<name> (incomplete)`, renamed to `<parent>/<name>` when complete | none: it writes outside the data folder |
+| `read-bundle` | `readBundle(dir)` | the manifest, each `study.json` and record; each sidecar and reference parsed and dropped (S38); presence of the film; (2026-12-17) sends `bundle-read-progress` `{ done, total }` to the calling window, one per 100 ms plus the first and last, none after its reply | nothing | none |
 | `hash-films` | `hashFilms(paths)` | the films named, streamed; at most 500 paths (`Invalid request.` beyond) | nothing | none |
 | `import-bundle` | `importBundle(request)` | the bundle's sidecars, records and references | `predictions/<id>.json`, `labels/<name>`, the calibration store through its own `save`; unlinks a retired sidecar | `assertWritable()` |
 
@@ -1931,7 +1953,8 @@ screen: **`hasStashedEditor` is evaluated by the screen** and handed in as the `
   manifest order. **Matching is by film hash and never by file name alone** (B4): the entry's `film_sha256` when it is a
   64-hex digest, else the digest of its study's own result (`localFilmHash`, S20), against `localHashes[id]`; failing
   both, its record's `image.sha256` against `localRecords[id].image_sha256` of a local study of the same `fileName`
-  (S22). **The rule** (B4, PB8): `malformed` when the entry has `problems`, no study, or `validate` rejects its
+  (S22). **The rule** (B4, PB8): (2026-12-17) `missing from the bundle folder` when the entry's `problems` include
+  `folder missing` (`FOLDER_MISSING`), else `malformed` when the entry has `problems`, no study, or `validate` rejects its
   `study.json`; `add` with no local match; `being edited` when the match is in `editing`; `update` when the bundle has a
   record and the match has none, or both parse and the bundle's `saved_at` is strictly later; otherwise `already in the
   library` (an unparseable time counts as none). Two entries on one local study: the one with a record, then the later
@@ -1970,7 +1993,12 @@ a placed add whose id the library took meanwhile and names it (S28), and applies
 files are on disk (PB4). While an import runs the screen's other add paths refuse with `Wait for the import to finish.`
 (S28). An action `placeImport` skipped is counted under skipped as `malformed`, named by its film, and is neither added
 nor updated (S38). A write failure stops at that study and the toast says so (PB5, S19). The record id is never shown in
-the import's toast (S31) or the export's (S37).
+the import's toast (S31) or the export's (S37). (2026-12-17) While `importBundleFrom` reads, the bar shows
+`Reading the bundle…`, then `Reading <done> of <total>…`, in place of Segment and Re-segment, from the lock on:
+`importProgress` is `{ phase: 'reading', done, total }`, set before the flags lock and cleared before its release, so
+neither adds a rebuild. Each `onBundleReadProgress` event is painted in place (`paintImportCount`), only while
+`readProgressApplies(importProgress, importing)`, and the subscription is dropped as soon as `readBundle` settles.
+`exportBundleTo` refuses `beforeunload` with `Wait for the export to finish.` while it runs.
 
 **Label record and store.** Unchanged: the record keeps its schema id and the study gains no field. An import is the
 second of the two paths the editor round's amendment allows to write `labelComment` (Save edits is the first); it sets
@@ -2055,3 +2083,41 @@ record that is not a plain object) and, after writing, removes the file it wrote
 `paramFilters` gains `flag` (one value, `null` for all). A ticked flag stays ticked, and stays offered, when the last film
 loses it (FL25). The Find tab's `data-find-key`s gain the FLAGS column, editor and bulk-list hooks, the Analysis
 screen's flags block has `data-flags-key`s, and the Parameters bar `data-param-key` for the flag dropdown.
+
+---
+
+## 2026-12-21 amendment: release 1.11.0 (HRNet-only lumbar reading, estimates, model training, `handEmpty`)
+
+Written after the fact from the merged code of PRs #97, #96 and #98.
+
+**One vertebral model (PR #97).** `state.models` is `{vertebrae: 'hrnet', femoral: 'unet', s1: 'keypointrcnn'}`; each
+structure offers one id, Settings shows them as text and nothing writes the key. The backend answers any other
+`vertebra_model` with a 422. `hrnet.onnx` has two outputs, `output` and `peaks`; a level is present when the mean of its
+four corner peaks is at least `HRNET_VISIBLE_PEAK` (0.25) and its quadrilateral is usable. Stored results that name `unet`
+still render, with that label.
+
+**Estimates (PR #97, issue #93).** `renderer/data/estimates.js` is pure and is the one exception to "Absent values render
+the em dash". `estimates(study)` returns `{ key: { value, unit, basis } }` only for a measurement that is absent, from
+exactly one femoral head (`ONE_HEAD`) or from C6 in place of C7 (`C6_FOR_C7`). `study.measurements` holds measured values
+only: an estimate is never written to the store, and the Find list, the Parameters grid, the paired export, the review
+status and the consistency check never read one. The Measurements panel marks it with `≈` and `estimateNote`; `toCsv` adds
+the `… estimated` columns and `Estimated from`, and only when an exported study has an estimate.
+
+**Model training (PR #96, beta).** `screen: 'training'` mounts `renderer/screens/training.js` over the pure
+`renderer/data/training.js`. `training-manager.cjs` (root, CommonJS, required only by `main.js`; listed in both
+electron-builder allowlists) owns the add-on, the runs and the choice of model, all under `userData/training` and
+`userData/models/active.json`; it reads `backend/finetune/base_models.json` when it is created, from the repository or from
+`resources/training-src` in a packaged app. Channels: `training-status`, `-install`, `-download-base`, `-import-base`,
+`-start`, `-cancel`, `-delete-run`, `-activate` and `-open-folder`, all but the last resolving the manager's whole status,
+and the push channel `training-changed`. `training-activate` is refused while a prediction is in flight and then restarts
+the backend, which reads the choice once at start through `SPINE_CONTOUR_MODEL_OVERRIDES` (`backend/model_overrides.py`; a
+missing graph falls back to the bundled one). The trainer (`backend/finetune/`) runs in the add-on's own Python and never
+in the measuring backend, which still imports no PyTorch.
+
+**`handEmpty` (PR #98, issue #81).** An optional boolean on a real study: a person saved it from the level editor with
+nothing placed and no model has a result for it. Written by Save edits, cleared by a run (failed or not) and by a Region
+or Orientation change. `isHandEmpty(study)` in `renderer/data/predictions.js` is its one reader for `deriveStatus`
+(Hand-placed, ahead of a failure) and `planBatch` (Segment leaves the film alone). No store version change.
+
+**Next and Previous (PR #98, issue #82).** `findNeighbour(state, id, step, openedOrder)` takes the ids of `findOrder` as
+they stood when the study was opened, which `renderer/screens/analysis.js` keeps outside the store.

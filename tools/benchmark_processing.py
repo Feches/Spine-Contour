@@ -61,7 +61,7 @@ def main():
     parser.add_argument('images', nargs='+')
     parser.add_argument('--worker', choices=['standard', 'low-memory'])
     parser.add_argument('--threads', type=int, default=4)
-    parser.add_argument('--model', choices=['unet', 'hrnet'], default='unet')
+    parser.add_argument('--model', choices=['hrnet'], default='hrnet')
     parser.add_argument('--modes', nargs='+', choices=['standard', 'low-memory'], default=['standard', 'low-memory'])
     parser.add_argument('--output', default='/tmp/spine-processing-benchmark.json')
     parser.add_argument('--localizer', choices=['on', 'off'], default='on')

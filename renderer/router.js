@@ -4,6 +4,7 @@ import { render as renderLanding } from './screens/landing.js';
 import { render as renderWorkspace } from './screens/workspace.js';
 import { render as renderStudies } from './screens/studies.js';
 import { render as renderAnalysis } from './screens/analysis.js';
+import { render as renderTraining } from './screens/training.js';
 import { render as renderSidebar, updateProcessing } from './components/sidebar.js';
 import { render as renderToast } from './components/toast.js';
 
@@ -12,6 +13,7 @@ const SCREENS = {
   workspace: renderWorkspace,
   studies: renderStudies,
   analysis: renderAnalysis,
+  training: renderTraining,
 };
 
 // ---------------------------------------------------------------------------
@@ -26,7 +28,7 @@ const SCREENS = {
 // render where ITS OWN host's key set did NOT change. `.sidebar` is replaced
 // whenever any SIDEBAR_KEYS entry changes -- including `navCollapsed`, the
 // very thing its own `transition: width .22s` is meant to animate -- and
-// `.toast` is replaced whenever `toast` changes. So neither of those
+// `.toast` is replaced whenever `toast` (or `toastSticky`) changes. So neither of those
 // transitions animates today; that is unchanged from before this refactor,
 // not a regression, but don't go looking in the CSS if the sidebar doesn't
 // glide open. What genuinely IS persistent, and does animate correctly:
@@ -100,7 +102,9 @@ export const SCREEN_KEYS = ['screen', 'calibrationRequest'];
 // that screen: on Studies a delete clears openId, and the list must not be rebuilt for it.
 export const ANALYSIS_KEYS = ['openId'];
 
-export const TOAST_KEYS = ['toast'];
+// (2026-12-17, bundle transfer safety, ruling R10) `toastSticky` is here because components/toast.js render() reads it:
+// the same sentence shown plain and then sticky changes only that key, and the host must still remount for the new class.
+export const TOAST_KEYS = ['toast', 'toastSticky'];
 
 // zoom, panX, panY and panMode are deliberately absent from every set above:
 // nothing mounted by renderRoute reads them yet. The zoom/pan viewer planned

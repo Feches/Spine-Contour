@@ -24,6 +24,13 @@ export function isHandPlaced(study) {
   return study?.predictionId == null && !study?.qc?.models;
 }
 
+// (Issue #81) A real film a person saved from the level editor with nothing placed, with no result since: it reads
+// Hand-placed (data/status.js deriveStatus), and the Find tab's segment button leaves it alone (data/batch.js
+// planBatch, the owner's report of 2026-12-18). A later run's success or failure clears the mark.
+export function isHandEmpty(study) {
+  return study?.measurements == null && study?.source === 'real' && study?.handEmpty === true;
+}
+
 // (2026-10-12, review round 1 of gate feedback G6; ruling R42) True when the study's film is a model run's stored image
 // (the sidecar's `image_png`, which screens/analysis.js restoreFilm restores) rather than its decoded original: a real
 // study with a result that a model run produced. loadFilm's step (1) restores exactly these, and imageInfo's

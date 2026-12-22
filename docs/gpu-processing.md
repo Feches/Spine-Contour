@@ -28,12 +28,16 @@ Before a GPU processes a film, all six models must pass a local numerical check:
 
 - finite outputs with matching shapes/dtypes and `abs(gpu - cpu) <= .002 + .002 * abs(cpu)`;
 - repeated GPU runs against the CPU reference;
-- decoded mask agreement of at least 99.99%, unchanged vertebral corners,
-  HRNet/S1 coordinates within .05 model pixels, identical cervical heatmap peaks,
-  and cervical detector presence/query/box checks;
+- decoded femoral mask agreement of at least 99.99%, HRNet/S1 coordinates within
+  .05 model pixels, HRNet landmark peaks within .01, identical cervical heatmap
+  peaks, and cervical detector presence/query/box checks;
 - bit-identical CPU outputs under the GPU memory-pattern policy;
 - an ONNX Runtime profile showing actual DirectML node execution for each model;
-- an additional low-memory pass for vertebra and S1.
+- an additional low-memory pass for S1.
+
+The check reads the bundled graphs. A model tuned on the **Model training** tab (beta,
+1.11.0) is not checked on the GPU: keep the CPU while one is in use, or compare one
+film on both.
 
 The inputs are numerical probes (zero, blank/preprocessed, seeded noise and smooth
 arrays, plus both cervical detector aspect ratios). They are not evidence of
@@ -72,8 +76,8 @@ The local manifest is a nonempty JSON array, for example:
 
 ```json
 [
-  {"path": "films/lumbar.png", "region": "lumbar", "vertebra_model": "unet", "localizer": true},
-  {"path": "films/lumbar.png", "region": "lumbar", "vertebra_model": "hrnet", "localizer": false},
+  {"path": "films/lumbar.png", "region": "lumbar", "localizer": true},
+  {"path": "films/lumbar.png", "region": "lumbar", "localizer": false},
   {"path": "films/cervical.dcm", "region": "cervical", "anterior_side": "left"},
   {"path": "films/standing.png", "region": "full_spine"},
   {"path": "films/standing.png", "region": "auto"}

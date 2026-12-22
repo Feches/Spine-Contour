@@ -5,6 +5,7 @@ import {
   createBatchDriver, STOPPING_TEXT, WAIT_FOR_RUN, WAIT_FOR_BATCH, UNSAVED_BATCH, rerunToastText,
   COUNTING_TEXT, planResegment, newResegmentBatch, resegmentMessage, resegmentPromptText,
 } from '../renderer/data/batch.js';
+import { deriveStatus } from '../renderer/data/status.js';
 
 // A real, unsegmented film. `n` gives each a distinct addedAt, which is the record's identity.
 function film(id, overrides = {}) {
@@ -14,7 +15,12 @@ function film(id, overrides = {}) {
     thumbnail: null, measurements: null, geometry: null, qc: null, clinical: {}, ...overrides,
   };
 }
-const segmented = (id, overrides = {}) => film(id, { measurements: { PI: 50, PT: 12, SS: 38, LL: { 'L1-S1': 49 } }, ...overrides });
+// A model result: the run recorded its prediction id and qc.models (data/predictions.js isHandPlaced), so it reads
+// Segmented. handLevels is a film whose levels were placed by hand, with no model run behind them: it reads
+// Hand-placed until it is marked reviewed.
+const segmented = (id, overrides = {}) => film(id, { measurements: { PI: 50, PT: 12, SS: 38, LL: { 'L1-S1': 49 } },
+  predictionId: `run-${id}`, qc: { models: { vertebrae: 'hrnet' } }, ...overrides });
+const handLevels = (id, overrides = {}) => film(id, { measurements: { PI: 50, PT: 12, SS: 38, LL: { 'L1-S1': 49 } }, ...overrides });
 const demo = (id) => film(id, { source: 'demo', filePath: null, measurements: { PI: 50, PT: 12, SS: 38, LL: { 'L1-S1': 49 } } });
 const seg = (id) => segmented(id);
 const unseg = (id) => film(id);
@@ -98,6 +104,153 @@ test('batch excludes unsupported views without falling back from an unsupported 
   assert.deepEqual(selected.ids, []);
   assert.equal(selected.enabled, false);
   assert.match(selected.note, /1 unsupported view excluded/);
+});
+
+// (Issue #81, 2026-12-18 owner's report) A film saved from the level editor with nothing placed reads Hand-placed:
+// a person decided it has nothing to segment. The segment button leaves it alone, whether or not it still carries
+// the failure it was opened with; Re-segment is how a person asks the model to try it again.
+const handEmpty = (id, overrides = {}) => film(id, { handEmpty: true, ...overrides });
+
+test('planBatch with nothing ticked skips a Hand-placed film saved with nothing placed, failed or never run', () => {
+  const visible = [film('SP-1'), handEmpty('SP-2'), handEmpty('SP-3', { processingError: 'No usable anatomy.' }), film('SP-4')];
+  assert.deepEqual(planBatch({ visible, selected: [], running: null }),
+    { ids: ['SP-1', 'SP-4'], label: 'Segment 2 unsegmented', note: null, enabled: true });
+});
+
+test('planBatch with nothing ticked and nothing left but segmented and Hand-placed films says so', () => {
+  assert.deepEqual(planBatch({ visible: [segmented('SP-1'), handEmpty('SP-2')], selected: [], running: null }),
+    { ids: [], label: 'Segment 0 unsegmented', note: 'All visible studies are segmented or hand-placed', enabled: false });
+  assert.deepEqual(planBatch({ visible: [handEmpty('SP-2'), handEmpty('SP-3', { processingError: 'x' })], selected: [], running: null }),
+    { ids: [], label: 'Segment 0 unsegmented', note: 'All visible studies are hand-placed', enabled: false });
+});
+
+test('planBatch with ticked rows runs the unsegmented ones and notes the segmented and Hand-placed ones apart', () => {
+  const visible = [film('SP-1'), segmented('SP-2'), handEmpty('SP-3', { processingError: 'x' }), handEmpty('SP-4')];
+  assert.deepEqual(planBatch({ visible, selected: ['SP-1', 'SP-2', 'SP-3', 'SP-4'], running: null }),
+    { ids: ['SP-1'], label: 'Segment 1 selected', note: '1 already segmented · 2 hand-placed', enabled: true });
+  assert.deepEqual(planBatch({ visible, selected: ['SP-1', 'SP-4'], running: null }),
+    { ids: ['SP-1'], label: 'Segment 1 selected', note: '1 hand-placed', enabled: true });
+});
+
+test('planBatch with only Hand-placed or segmented rows ticked is disabled and names both', () => {
+  const visible = [film('SP-1'), segmented('SP-2'), handEmpty('SP-3')];
+  assert.deepEqual(planBatch({ visible, selected: ['SP-3'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: 'All selected studies are hand-placed', enabled: false });
+  assert.deepEqual(planBatch({ visible, selected: ['SP-2', 'SP-3'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: 'All selected studies are segmented or hand-placed', enabled: false });
+});
+
+test('planBatch offers a film again once a later failed run has cleared its Hand-placed mark', () => {
+  const cleared = handEmpty('SP-1', { handEmpty: false, processingError: 'No usable anatomy.' });
+  assert.deepEqual(planBatch({ visible: [cleared], selected: [], running: null }),
+    { ids: ['SP-1'], label: 'Segment 1 unsegmented', note: null, enabled: true });
+});
+
+test('planBatch never counts a Hand-placed film in an unsupported view among the unsupported views', () => {
+  assert.deepEqual(planBatch({ visible: [film('SP-1'), handEmpty('SP-2', { view: 'AP' })], selected: [], running: null }),
+    { ids: ['SP-1'], label: 'Segment 1 unsegmented', note: null, enabled: true });
+  assert.deepEqual(planBatch({ visible: [film('SP-1', { view: 'AP' }), handEmpty('SP-2')], selected: ['SP-1', 'SP-2'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: '1 unsupported view excluded — choose a lateral view · 1 hand-placed', enabled: false });
+});
+
+test('planBatch names the segmented and the Hand-placed films after the unsupported views, ticked or not', () => {
+  const visible = [film('AP', { view: 'AP' }), segmented('SP-1'), handEmpty('SP-2'), handLevels('SP-3'), film('SP-4')];
+  assert.deepEqual(planBatch({ visible, selected: [], running: null }),
+    { ids: ['SP-4'], label: 'Segment 1 unsegmented', note: '1 unsupported view excluded — choose a lateral view · 1 already segmented · 2 hand-placed', enabled: true });
+  assert.deepEqual(planBatch({ visible, selected: ['AP', 'SP-1', 'SP-2'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: '1 unsupported view excluded — choose a lateral view · 1 already segmented · 1 hand-placed', enabled: false });
+});
+
+// A film whose levels were placed by hand reads Hand-placed too (data/status.js deriveStatus), and the note names it
+// the way its row does: hand-placed until it is marked reviewed, then among the segmented ones (it reads Reviewed).
+test('planBatch counts a film placed by hand among the hand-placed ones, as its row reads, until it is reviewed', () => {
+  const visible = [film('SP-1'), segmented('SP-2'), handLevels('SP-3'), handEmpty('SP-4'),
+    handLevels('SP-5', { reviewedAt: '2026-12-18T10:00:00.000Z' })];
+  assert.deepEqual(planBatch({ visible, selected: ['SP-1', 'SP-2', 'SP-3', 'SP-4', 'SP-5'], running: null }),
+    { ids: ['SP-1'], label: 'Segment 1 selected', note: '2 already segmented · 2 hand-placed', enabled: true });
+  assert.deepEqual(planBatch({ visible, selected: ['SP-3', 'SP-4'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: 'All selected studies are hand-placed', enabled: false });
+  assert.deepEqual(planBatch({ visible, selected: ['SP-3'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: 'All selected studies are hand-placed', enabled: false });
+  assert.deepEqual(planBatch({ visible, selected: ['SP-5'], running: null }),
+    { ids: [], label: 'Segment 0 selected', note: 'All selected studies are segmented', enabled: false });
+  assert.deepEqual(planBatch({ visible: [segmented('SP-2'), handLevels('SP-3')], selected: [], running: null }),
+    { ids: [], label: 'Segment 0 unsegmented', note: 'All visible studies are segmented or hand-placed', enabled: false });
+});
+
+// The button runs exactly the films whose rows read Unsegmented or Failed, and the note calls a film it leaves alone
+// hand-placed exactly when its row reads Hand-placed: planBatch derives both itself, so this pins it to deriveStatus.
+test('planBatch runs what reads Unsegmented or Failed and names hand-placed what reads Hand-placed, over every kind of film', () => {
+  const measured = { PI: 50, PT: 12, SS: 38, LL: { 'L1-S1': 49 } };
+  let checked = 0;
+  for (const measurements of [null, measured]) {
+    for (const handEmptyMark of [undefined, false, true]) {
+      for (const processingError of [null, 'No usable anatomy.']) {
+        for (const [predictionId, qc] of [[null, null], [null, { coverage: {} }], ['run-1', { models: { vertebrae: 'hrnet' } }], [null, { models: { vertebrae: 'hrnet' } }]]) {
+          for (const reviewedAt of [null, '2026-12-18T10:00:00.000Z', '  ']) {
+            const study = film('SP-1', { measurements, handEmpty: handEmptyMark, processingError, predictionId, qc, reviewedAt });
+            const status = deriveStatus(study);
+            const plan = planBatch({ visible: [study], selected: ['SP-1'], running: null });
+            const label = JSON.stringify({ status, measurements: Boolean(measurements), handEmptyMark, processingError, predictionId, qc, reviewedAt });
+            assert.equal(plan.ids.length === 1, status === 'unseg' || status === 'fail', `runs ${label}`);
+            if (plan.ids.length === 0) {
+              assert.equal(plan.note === 'All selected studies are hand-placed', status === 'hand', `names ${label}: ${plan.note}`);
+            }
+            checked += 1;
+          }
+        }
+      }
+    }
+  }
+  assert.equal(checked, 144);
+});
+
+test('planBatch while a single run is in flight says wait, whatever Hand-placed films are visible or ticked', () => {
+  const visible = [film('SP-1'), handEmpty('SP-2', { processingError: 'x' })];
+  assert.deepEqual(planBatch({ visible, selected: [], running: 'SP-1' }),
+    { ids: ['SP-1'], label: 'Segment 1 unsegmented', note: WAIT_FOR_RUN, enabled: false });
+  assert.deepEqual(planBatch({ visible, selected: ['SP-2'], running: 'SP-2' }),
+    { ids: [], label: 'Segment 0 selected', note: WAIT_FOR_RUN, enabled: false });
+});
+
+test('planBatch ignores a demo row that carries a stray Hand-placed mark', () => {
+  const stray = film('SP-0042', { source: 'demo', filePath: null, handEmpty: true });
+  assert.deepEqual(planBatch({ visible: [stray], selected: [], running: null }),
+    { ids: [], label: 'Segment 0 unsegmented', note: 'Nothing to segment', enabled: false });
+});
+
+test('planResegment still offers a ticked Hand-placed film, the way to ask the model to try it again', () => {
+  const visible = [handEmpty('SP-1', { processingError: 'x' }), segmented('SP-2')];
+  assert.deepEqual(planResegment({ visible, selected: ['SP-1'], running: null }),
+    { ids: ['SP-1'], label: 'Re-segment 1 selected', title: null, enabled: true });
+});
+
+// (Review of 6e14d9d) A queued film can be opened and saved with nothing placed while the batch runs: at its turn the
+// driver leaves it alone and names it, the way planBatch would have. Re-segment, which a person asks for, still runs it.
+test('the driver skips a queued film saved with nothing placed while the batch ran, and names it', async () => {
+  const h = harness({ studies: [film('SP-1'), film('SP-2'), film('SP-3')] });
+  const started = h.driver.startBatch(['SP-1', 'SP-2', 'SP-3']);
+  await tick();
+  h.patch({ studies: h.state.studies.map((s) => (s.id === 'SP-2' ? { ...s, handEmpty: true } : s)) });
+  h.calls[0].resolve({ ok: true });
+  await tick();
+  assert.equal(h.calls[1].id, 'SP-3');
+  h.calls[1].resolve({ ok: true });
+  assert.equal(await started, true);
+  assert.deepEqual(h.calls.map((call) => call.id), ['SP-1', 'SP-3']);
+  assert.deepEqual(h.toasts, ['Segmented 2 of 3 films. · 1 not run: SP-2 (saved with nothing placed)']);
+});
+
+test('a Re-segment batch still runs a queued film saved with nothing placed', async () => {
+  const h = harness({ studies: [film('SP-1'), film('SP-2', { handEmpty: true })] });
+  const started = h.driver.startBatch(['SP-1', 'SP-2'], { mode: 'resegment' });
+  await tick();
+  h.calls[0].resolve({ ok: true });
+  await tick();
+  h.calls[1].resolve({ ok: true });
+  assert.equal(await started, true);
+  assert.deepEqual(h.calls.map((call) => call.id), ['SP-1', 'SP-2']);
+  assert.deepEqual(h.toasts, ['Re-segmented 2 of 2 films.']);
 });
 
 // (2026-10-19) An Unknown view is the backend's to classify during the run, so the planner offers the
@@ -555,4 +708,16 @@ test('resegmentPromptText: the count, the kept hand-edited films, the review rul
     'Re-segment 1 film with the current models? Films stay reviewed unless the model moves a level you didn\'t edit. 1 film\'s annotation file is damaged and will be skipped.');
   assert.equal(resegmentPromptText({ total: 3, handFilms: 1, unsaved: 1, damaged: 2 }),
     'Re-segment 3 films with the current models? Your hand-edited levels on 1 film are kept. Films stay reviewed unless the model moves a level you didn\'t edit. 1 film with unsaved edits will be skipped. 2 films\' annotation files are damaged and will be skipped.');
+});
+
+// (Review of 6e14d9d) Re-segment runs a ticked film saved with nothing placed; the prompt says so before it does.
+test('resegmentPromptText names the films saved with nothing placed that the models will try', () => {
+  assert.equal(resegmentPromptText({ total: 3, handFilms: 1, unsaved: 0, damaged: 0, handEmpty: 2 }),
+    'Re-segment 3 films with the current models? Your hand-edited levels on 1 film are kept. 2 of them were saved with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit.');
+  assert.equal(resegmentPromptText({ total: 3, handFilms: 0, unsaved: 1, damaged: 1, handEmpty: 1 }),
+    'Re-segment 3 films with the current models? 1 of them was saved with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit. 1 film with unsaved edits will be skipped. 1 film\'s annotation file is damaged and will be skipped.');
+  assert.equal(resegmentPromptText({ total: 1, handFilms: 0, unsaved: 0, damaged: 0, handEmpty: 1 }),
+    'Re-segment 1 film with the current models? You saved it with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit.');
+  assert.equal(resegmentPromptText({ total: 2, handFilms: 0, unsaved: 0, damaged: 0, handEmpty: 2 }),
+    'Re-segment 2 films with the current models? You saved all 2 with nothing placed. Films stay reviewed unless the model moves a level you didn\'t edit.');
 });

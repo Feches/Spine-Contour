@@ -682,6 +682,19 @@ test('storedImageFacts does not refuse a sidecar that is not the study\'s own', 
   });
 });
 
+test('storedImageFacts creates only imageFacts\' own canvas', async (t) => {
+  const id = 'SP-9181';
+  const { bridge } = makeBridge({ sidecar: SIDECAR });
+  await harness(t, bridge, [segmented(id, lumbar(), { predictionId: 'p1' })], async ({ bitmaps }) => {
+    const create = globalThis.document.createElement;
+    let made = 0;
+    globalThis.document.createElement = (tag) => { made += 1; return create(tag); };
+    await storedImageFacts(id);
+    assert.equal(made, 1);
+    assert.ok(bitmaps.length === 2 && bitmaps.every((bitmap) => bitmap.closed));
+  });
+});
+
 // ---------- the closing toast keeps the sidecar notice (fix round 1) ----------
 
 test('a re-run whose sidecar write fails says so after the re-run text', async (t) => {

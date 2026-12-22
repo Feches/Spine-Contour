@@ -33,7 +33,7 @@ def validate_case(case, output):
         'settings': runtime.parse_options('standard', 2, True),
         'payload': payload, 'modality': 'xray', 'body_part': region,
         'view': 'lateral', 'laterality': None,
-        'vertebra_model': {'lumbar': 'unet', 'full_spine': 'dual_hrnet', 'auto': None}[region],
+        'vertebra_model': {'lumbar': 'hrnet', 'full_spine': 'dual_hrnet', 'auto': None}[region],
         'femoral_model': None, 's1_model': None, 'calibration': None,
         'anterior_side': case.get('anterior_side'),
     })

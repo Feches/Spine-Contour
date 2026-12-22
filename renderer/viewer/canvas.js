@@ -63,10 +63,36 @@ export function buildOverlayPixels(maskPixels, _femoralPixels, colorByLabel, alp
   return overlay;
 }
 
-export async function bitmapFromBase64(base64) {
+/**
+ * The bytes of a base64 string, as atob reads it: atob's own error for damaged input (Uint8Array.fromBase64 words its
+ * errors differently and is stricter about whitespace and padding).
+ * @param {string} base64
+ * @returns {Uint8Array}
+ */
+export function base64Bytes(base64) {
   const binary = atob(base64);
-  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+export async function bitmapFromBase64(base64) {
+  return createImageBitmap(new Blob([base64Bytes(base64)], { type: 'image/png' }));
+}
+
+/**
+ * (Plan 2026-12-15 Task 2) A stored result's image and mask decoded and nothing else: loadStudyImages' shape without the
+ * overlay canvas, for a caller that reads facts (the import's storedImageFacts). The caller closes the bitmaps
+ * (disposeStudyImages).
+ * @param {{image_png: string, mask_png: string, labels?: object}} sidecar
+ * @returns {Promise<{image: ImageBitmap, mask: ImageBitmap, width: number, height: number, labels: object|null}>}
+ */
+export async function decodeStoredImages(sidecar) {
+  const [image, mask] = await Promise.all([
+    bitmapFromBase64(sidecar.image_png),
+    bitmapFromBase64(sidecar.mask_png),
+  ]);
+  return { image, mask, width: image.width, height: image.height, labels: sidecar.labels ?? null };
 }
 
 export async function loadStudyImages(predictResponse) {

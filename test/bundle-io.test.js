@@ -1,14 +1,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, stat } from 'node:fs/promises';
-import { createWriteStream as realCreateWriteStream } from 'node:fs';
+import { createWriteStream as realCreateWriteStream, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Writable } from 'node:stream';
 import path from 'node:path';
 import os from 'node:os';
-import { BUNDLE_SCHEMA, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, hashFiles, placeImport } from '../bundle-io.js';
-import { BUNDLE_SCHEMA as RENDERER_SCHEMA } from '../renderer/data/bundle.js';
+import { BUNDLE_SCHEMA, FOLDER_MISSING, isStudyId, isLabelFileName, isSafeName, exportBundle, readBundle, throttledProgress, hashFiles, placeImport } from '../bundle-io.js';
+import { BUNDLE_SCHEMA as RENDERER_SCHEMA, FOLDER_MISSING as RENDERER_FOLDER_MISSING } from '../renderer/data/bundle.js';
 
 const dirs = [];
 
@@ -106,7 +106,7 @@ test('exportBundle writes study.json, copies the sidecar, record and calibration
 
   const result = await run(fx, [entry({ filePath: filmPath, labelFile: 'film.label.json', calibrationDigest: CAL_DIGEST })]);
 
-  assert.deepEqual(result, { path: path.join(fx.parent, 'bundle'), written: 1, filmsMissing: [], notRead: [] });
+  assert.deepEqual(result, { path: path.join(fx.parent, 'bundle'), written: 1, filmsMissing: [], notRead: [], renamed: true, finalName: 'bundle' });
   const bundle = result.path;
   const manifest = await readJson(path.join(bundle, 'manifest.json'));
   assert.equal(manifest.schema, 'spinecontour.bundle/1');
@@ -330,11 +330,11 @@ test('the manifest is written last: a study that cannot be written rejects, name
       return true;
     });
 
-  assert.deepEqual(await readdir(fx.parent), ['bundle']);
-  const left = await readdir(path.join(fx.parent, 'bundle'));
+  assert.deepEqual(await readdir(fx.parent), ['bundle (incomplete)']);
+  const left = await readdir(path.join(fx.parent, 'bundle (incomplete)'));
   assert.equal(left.includes('manifest.json'), false, 'a cut-off export has no manifest');
   assert.ok(left.includes('good'), 'the finished study is still there');
-  assert.ok(await exists(path.join(fx.parent, 'bundle', 'good', 'film', 'good.png')));
+  assert.ok(await exists(path.join(fx.parent, 'bundle (incomplete)', 'good', 'film', 'good.png')));
 });
 
 // ── Write failures at export (ruling S39) ───────────────────────────────────────────────────────────────────────────
@@ -400,7 +400,7 @@ test('a film that cannot be written to the bundle rejects the export, removes th
     ],
   }), { message: `The film film.png ${FULL_OR_READ_ONLY}` });
 
-  const bundle = path.join(fx.parent, 'bundle');
+  const bundle = path.join(fx.parent, 'bundle (incomplete)');
   assert.deepEqual(await readdir(bundle), ['film'], 'no manifest, and the export stopped at that study');
   assert.deepEqual(await readdir(path.join(bundle, 'film')), ['study.json'], 'the partial film and its folder are removed');
   assert.ok((await readFile(filmPath)).equals(filmBytes), 'the source film is untouched');
@@ -431,8 +431,8 @@ test('a film folder that cannot be made in the bundle rejects the export, while 
     assert.doesNotMatch(error.message, /EROFS|stick/);
     return true;
   });
-  assert.deepEqual(await readdir(path.join(fx.parent, 'second')), ['film'], 'no manifest');
-  assert.deepEqual(await readdir(path.join(fx.parent, 'second', 'film')), ['study.json']);
+  assert.deepEqual(await readdir(path.join(fx.parent, 'second (incomplete)')), ['film'], 'no manifest');
+  assert.deepEqual(await readdir(path.join(fx.parent, 'second (incomplete)', 'film')), ['study.json']);
 });
 
 test('a sidecar, label record or calibration that cannot be written to the bundle rejects the export, names the study and writes no manifest (S37, S39)', async () => {
@@ -462,8 +462,8 @@ test('a sidecar, label record or calibration that cannot be written to the bundl
       parent: fx.parent, name: 'bundle', appVersion: '1.2.0', paths: fx.paths,
       entries: [entry({ labelFile: 'film.label.json', calibrationDigest: CAL_DIGEST, ...c.over })],
     }), { message: c.message }, c.name);
-    const studyFolder = path.join(fx.parent, 'bundle', 'film');
-    assert.deepEqual(await readdir(path.join(fx.parent, 'bundle')), ['film'], `${c.name}: no manifest`);
+    const studyFolder = path.join(fx.parent, 'bundle (incomplete)', 'film');
+    assert.deepEqual(await readdir(path.join(fx.parent, 'bundle (incomplete)')), ['film'], `${c.name}: no manifest`);
     assert.equal(await exists(path.join(studyFolder, c.target)), false, `${c.name}: the partial copy is removed`);
   }
 });
@@ -471,34 +471,39 @@ test('a sidecar, label record or calibration that cannot be written to the bundl
 // ── readBundle ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('readBundle refuses a folder without a manifest, a manifest with another schema, and a newer schema with the spec\'s messages', async () => {
+  const calls = [];
+  const quiet = { onProgress: (...args) => calls.push(args) };
   const notBundle = { message: 'This folder is not a Spine Contour bundle.' };
   const empty = await tempDir('spine-contour-bundle-read-');
-  await assert.rejects(readBundle(empty), notBundle);
-  await assert.rejects(readBundle(path.join(empty, 'missing-folder')), notBundle);
+  await assert.rejects(readBundle(empty, quiet), notBundle);
+  await assert.rejects(readBundle(path.join(empty, 'missing-folder'), quiet), notBundle);
 
   await writeFile(path.join(empty, 'manifest.json'), '{ not json');
-  await assert.rejects(readBundle(empty), notBundle);
+  await assert.rejects(readBundle(empty, quiet), notBundle);
 
   for (const manifest of ['null', '[]', '"text"', '5', '{}', '{"studies":[]}', '{"schema":5,"studies":[]}', '{"schema":"","studies":[]}']) {
     await writeFile(path.join(empty, 'manifest.json'), manifest);
-    await assert.rejects(readBundle(empty), notBundle, manifest);
+    await assert.rejects(readBundle(empty, quiet), notBundle, manifest);
   }
 
   // The right schema without a studies array is not a bundle either.
   for (const manifest of [{ schema: BUNDLE_SCHEMA }, { schema: BUNDLE_SCHEMA, studies: {} }, { schema: BUNDLE_SCHEMA, studies: 'x' }]) {
     await writeFile(path.join(empty, 'manifest.json'), JSON.stringify(manifest));
-    await assert.rejects(readBundle(empty), notBundle, JSON.stringify(manifest));
+    await assert.rejects(readBundle(empty, quiet), notBundle, JSON.stringify(manifest));
   }
 
   // Another schema string gets the newer-app message, checked before anything else about the manifest.
   await writeFile(path.join(empty, 'manifest.json'), JSON.stringify({ schema: 'spinecontour.bundle/2', studies: [] }));
-  await assert.rejects(readBundle(empty), {
+  await assert.rejects(readBundle(empty, quiet), {
     message: 'This bundle was written by a newer Spine Contour (schema spinecontour.bundle/2). Update the app to import it.',
   });
   await writeFile(path.join(empty, 'manifest.json'), JSON.stringify({ schema: 'something-else' }));
-  await assert.rejects(readBundle(empty), {
+  await assert.rejects(readBundle(empty, quiet), {
     message: 'This bundle was written by a newer Spine Contour (schema something-else). Update the app to import it.',
   });
+
+  // A refused manifest reports no progress.
+  assert.deepEqual(calls, []);
 });
 
 // A bundle written by hand, so the reader is tested on its own.
@@ -1067,4 +1072,261 @@ test('readBundle passes the bundle sidecar facts through as model', async () => 
   assert.deepEqual(entries[0].model.geometry, geometry);
   assert.equal(entries[0].has.prediction, true);
   assert.equal(entries[1].model, null);
+});
+
+// ── The working folder and its rename ───────────────────────────────────────────────────────────────────────────────
+
+// A rename wrapper for bundleIoWith: `behave(real, call, args, times)` runs per call (call is 1-based); `times` records
+// performance.now() at each call.
+function renameWith(behave) {
+  const times = [];
+  const wrapped = real => (from, to) => { times.push(performance.now()); return behave(real, times.length, from, to); };
+  return { times, fsp: { rename: wrapped } };
+}
+
+const EPERM = () => fault('EPERM', 'operation not permitted');
+const exportWith = (io, fx) => io.exportBundle({ parent: fx.parent, name: 'bundle', entries: [entry()], appVersion: '1.2.0', paths: fx.paths });
+
+test('an export is written under "<name> (incomplete)" and renamed to <name> once its manifest is written', async () => {
+  const fx = await fixture();
+  const result = await run(fx, [entry()]);
+  assert.equal(result.path, path.join(fx.parent, 'bundle'));
+  assert.equal(result.renamed, true);
+  assert.equal(result.finalName, 'bundle');
+  assert.deepEqual(await readdir(fx.parent), ['bundle']);
+  assert.ok(await exists(path.join(fx.parent, 'bundle', 'manifest.json')));
+});
+
+test('a leftover "<name> (incomplete)" is passed over: the export takes <name>-2 and the leftover is untouched', async () => {
+  const fx = await fixture();
+  const leftover = path.join(fx.parent, 'bundle (incomplete)');
+  await mkdir(leftover);
+  await writeFile(path.join(leftover, 'keep.txt'), 'x');
+  const result = await run(fx, [entry()]);
+  assert.equal(result.path, path.join(fx.parent, 'bundle-2'));
+  assert.equal(result.renamed, true);
+  assert.deepEqual(await readdir(leftover), ['keep.txt']);
+});
+
+test('a rename refused while something holds the folder is retried, and an export it lets through is renamed', async () => {
+  const fx = await fixture();
+  const spy = renameWith((real, call, from, to) => (call <= 2 ? Promise.reject(EPERM()) : real(from, to)));
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  assert.equal(result.renamed, true);
+  assert.equal(result.path, path.join(fx.parent, 'bundle'));
+  assert.equal(spy.times.length, 3);
+  for (let i = 1; i < 3; i += 1) assert.ok(spy.times[i] - spy.times[i - 1] >= 180, `gap ${i}`);
+});
+
+test('a rename that never succeeds leaves a complete export under its working name and says so', async () => {
+  const fx = await fixture();
+  const spy = renameWith(() => Promise.reject(EPERM()));
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  const resolvedAt = performance.now();
+  assert.equal(result.path, path.join(fx.parent, 'bundle (incomplete)'));
+  assert.equal(result.renamed, false);
+  assert.equal(result.finalName, 'bundle');
+  assert.ok(await exists(path.join(result.path, 'manifest.json')));
+  assert.equal(spy.times.length, 6);
+  for (let i = 1; i < 6; i += 1) assert.ok(spy.times[i] - spy.times[i - 1] >= 180, `gap ${i}`);
+  assert.ok(resolvedAt - spy.times[5] < 150, 'no wait after the last refusal');
+});
+
+test('a final name that appears during the export is passed over at the rename', async () => {
+  const fx = await fixture();
+  const planted = path.join(fx.parent, 'bundle');
+  const spy = renameWith(async (real, call, from, to) => {
+    if (call === 1) {
+      await mkdir(to);
+      await writeFile(path.join(to, 'theirs.txt'), 'x');
+    }
+    return real(from, to);
+  });
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  assert.equal(result.path, path.join(fx.parent, 'bundle-2'));
+  assert.equal(result.renamed, true);
+  assert.deepEqual(await readdir(planted), ['theirs.txt']);
+});
+
+test('a file that takes the final name during the export is passed over and kept (PR5)', async () => {
+  const fx = await fixture();
+  const io = bundleIoWith({ fsp: { mkdir: real => async (target, options) => {
+    const made = await real(target, options);
+    if (path.basename(target) === 'bundle (incomplete)') await writeFile(path.join(path.dirname(target), 'bundle'), "someone else's");
+    return made;
+  } } });
+  const result = await exportWith(io, fx);
+  assert.equal(result.path, path.join(fx.parent, 'bundle-2'));
+  assert.equal(result.renamed, true);
+  assert.equal(await readFile(path.join(fx.parent, 'bundle'), 'utf8'), "someone else's");
+});
+
+test('a candidate whose working name another export left is passed over at the rename too', async () => {
+  const fx = await fixture();
+  const otherWorking = path.join(fx.parent, 'bundle-2 (incomplete)');
+  await mkdir(otherWorking);
+  await writeFile(path.join(otherWorking, 'keep.txt'), 'x');
+  const planted = path.join(fx.parent, 'bundle');
+  const spy = renameWith(async (real, call, from, to) => {
+    if (call === 1) {
+      await mkdir(to);
+      await writeFile(path.join(to, 'theirs.txt'), 'x');
+      throw fault('EEXIST', 'file already exists');
+    }
+    return real(from, to);
+  });
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  assert.equal(result.path, path.join(fx.parent, 'bundle-3'));
+  assert.equal(result.renamed, true);
+  assert.equal(result.finalName, 'bundle-3');
+  assert.deepEqual(await readdir(otherWorking), ['keep.txt']);
+  assert.deepEqual(await readdir(planted), ['theirs.txt']);
+});
+
+test('past 1000 candidates the export keeps its working name', async () => {
+  const fx = await fixture();
+  const spy = renameWith(() => Promise.reject(fault('EEXIST', 'file already exists')));
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  assert.equal(result.renamed, false);
+  assert.equal(result.path, path.join(fx.parent, 'bundle (incomplete)'));
+  assert.equal(result.finalName, 'bundle');
+  assert.ok(await exists(path.join(result.path, 'manifest.json')));
+});
+
+test('each candidate gets a fresh retry budget', async () => {
+  const fx = await fixture();
+  const spy = renameWith(async (real, call, from, to) => {
+    if (call <= 3 || (call >= 5 && call <= 8)) throw EPERM();
+    if (call === 4) {
+      await mkdir(to);
+      await writeFile(path.join(to, 'theirs.txt'), 'x');
+      throw EPERM();
+    }
+    return real(from, to);
+  });
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  assert.equal(result.renamed, true);
+  assert.equal(result.path, path.join(fx.parent, 'bundle-2'));
+  assert.equal(spy.times.length, 9);
+});
+
+test('a final name taken during the wait is passed over before the retry (PR5)', async () => {
+  const fx = await fixture();
+  const taken = path.join(fx.parent, 'bundle');
+  const spy = renameWith((real, call, from, to) => {
+    if (call === 1) { setTimeout(() => writeFileSync(taken, "someone else's"), 50); return Promise.reject(EPERM()); }
+    return real(from, to);
+  });
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  assert.equal(result.path, path.join(fx.parent, 'bundle-2'));
+  assert.equal(result.renamed, true);
+  assert.equal(spy.times.length, 2);
+  assert.equal(await readFile(taken, 'utf8'), "someone else's");
+});
+
+test('EACCES and EBUSY are retried like EPERM', async () => {
+  for (const code of ['EACCES', 'EBUSY']) {
+    const fx = await fixture();
+    const spy = renameWith((real, call, from, to) => (call === 1 ? Promise.reject(fault(code, 'held')) : real(from, to)));
+    const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+    assert.equal(result.renamed, true, code);
+    assert.equal(result.path, path.join(fx.parent, 'bundle'), code);
+    assert.equal(spy.times.length, 2, code);
+    assert.ok(spy.times[1] - spy.times[0] >= 180, code);
+  }
+});
+
+test('any other rename error keeps the working name at once, with no retry', async () => {
+  const fx = await fixture();
+  const spy = renameWith(() => Promise.reject(fault('ENOENT', 'no such file or directory')));
+  const result = await exportWith(bundleIoWith({ fsp: { rename: spy.fsp.rename } }), fx);
+  const resolvedAt = performance.now();
+  assert.equal(result.renamed, false);
+  assert.equal(result.path, path.join(fx.parent, 'bundle (incomplete)'));
+  assert.equal(result.finalName, 'bundle');
+  assert.equal(spy.times.length, 1);
+  assert.ok(resolvedAt - spy.times[0] < 150, 'no wait');
+});
+
+// ── Films missing from the bundle folder ────────────────────────────────────────────────────────────────────────────
+
+test('FOLDER_MISSING matches renderer/data/bundle.js', () => {
+  assert.equal(FOLDER_MISSING, RENDERER_FOLDER_MISSING);
+  assert.equal(FOLDER_MISSING, 'folder missing');
+});
+
+const threeRows = () => [row({ dir: 'a' }), row({ dir: 'b', source_id: 'SP-1001' }), row({ dir: 'c', source_id: 'SP-1002' })];
+const studyFiles = dirName => ({ [`${dirName}/study.json`]: JSON.stringify({ id: 'SP-1000', source: 'real', fileName: 'a.dcm' }) });
+
+test('readBundle marks a listed study folder that is not there as "folder missing" and reads nothing of it', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('c') });
+  const { manifest, entries } = await readBundle(dir);
+  assert.deepEqual(entries[1].problems, ['folder missing']);
+  assert.equal(entries[1].dir, 'b');
+  assert.deepEqual(entries[1].manifest, manifest.studies[1]);
+  assert.equal(entries[1].study, null);
+  assert.equal(entries[1].record, null);
+  assert.equal(entries[1].filmPath, null);
+  assert.equal(entries[1].model, null);
+  assert.deepEqual(entries[1].has, { prediction: false, calibration: false, film: false });
+  assert.deepEqual(Object.keys(entries[1]).sort(), ['dir', 'filmPath', 'has', 'manifest', 'model', 'problems', 'record', 'study']);
+  assert.ok(!entries[0].problems.includes('folder missing') && !entries[2].problems.includes('folder missing'));
+  assert.notEqual(entries[0].study, null);
+  assert.notEqual(entries[2].study, null);
+});
+
+test('a listed study folder that is there but empty is still unreadable, not missing (spec C3)', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('c') });
+  await mkdir(path.join(dir, 'b'));
+  const { entries } = await readBundle(dir);
+  assert.deepEqual(entries[1].problems, ['study.json unreadable', 'label record unreadable']);
+  assert.ok(!entries[1].problems.includes('folder missing'));
+});
+
+test('readBundle reports (0, n), then each row read, and makes its last call before it resolves', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('b'), ...studyFiles('c') });
+  const calls = [];
+  let resolved = false;
+  const pending = readBundle(dir, { onProgress: (done, total) => calls.push({ done, total, late: resolved }) });
+  pending.then(() => { resolved = true; });
+  const result = await pending;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(result.entries.length, 3);
+  assert.deepEqual(calls.map(call => [call.done, call.total]), [[0, 3], [1, 3], [2, 3], [3, 3]]);
+  assert.ok(calls.every(call => !call.late));
+});
+
+test('a throwing onProgress does not stop the read', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('b'), ...studyFiles('c') });
+  const { entries } = await readBundle(dir, { onProgress: () => { throw new Error('boom'); } });
+  assert.equal(entries.length, 3);
+});
+
+test('readBundle with no options reads as before', async () => {
+  const dir = await writeBundle(threeRows(), { ...studyFiles('a'), ...studyFiles('b'), ...studyFiles('c') });
+  const { manifest, entries } = await readBundle(dir);
+  assert.equal(manifest.studies.length, 3);
+  assert.equal(entries.length, 3);
+});
+
+test('throttledProgress forwards the first and last calls and at most one per interval between them, with no timer', () => {
+  const realTimeout = globalThis.setTimeout;
+  const realInterval = globalThis.setInterval;
+  const timers = [];
+  globalThis.setTimeout = (...args) => { timers.push('setTimeout'); return realTimeout(...args); };
+  globalThis.setInterval = (...args) => { timers.push('setInterval'); return realInterval(...args); };
+  try {
+    let t = 0;
+    const sent = [];
+    const progress = throttledProgress((done, total) => sent.push([done, total]), 100, () => t);
+    for (const [at, done] of [[0, 0], [10, 1], [50, 2], [110, 3], [150, 4], [150, 10]]) {
+      t = at;
+      progress(done, 10);
+    }
+    assert.deepEqual(sent, [[0, 10], [3, 10], [10, 10]]);
+    assert.deepEqual(timers, []);
+  } finally {
+    globalThis.setTimeout = realTimeout;
+    globalThis.setInterval = realInterval;
+  }
 });

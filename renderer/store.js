@@ -95,6 +95,9 @@ let state = {
   fields: [],
   dataOpen: true,
   toast: '',
+  // (2026-12-17, bundle transfer safety, ruling R10) True while the toast up is sticky: it has no dismiss timer and goes
+  // when clicked or replaced. Written only by components/toast.js; in router.js TOAST_KEYS; never persisted.
+  toastSticky: false,
 };
 
 const listeners = new Set();

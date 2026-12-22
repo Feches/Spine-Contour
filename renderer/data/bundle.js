@@ -24,6 +24,8 @@ import { projectionRegion } from './level-projection.js';
 import { LEVEL_CODES, kindOf, sameGeometry } from './levels.js';
 
 export const BUNDLE_SCHEMA = 'spinecontour.bundle/1';
+// Mirrors bundle-io.js's FOLDER_MISSING: the problem readBundle gives a listed study folder that is not there.
+export const FOLDER_MISSING = 'folder missing';
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 
@@ -122,8 +124,10 @@ const plural = (count, one, many) => (count === 1 ? one : many);
  * found (left out of the bundle) and the files that could not be read. `filmsMissing` and `notRead` list names;
  * `notRead` holds sidecars, label records and calibration references (`<file name> sidecar`, the record's own name,
  * `<file name> calibration`), so its clause says files (ruling S40).
+ * When `renamed` is false (the export is complete but its working folder could not be renamed), a last clause tells
+ * the person to rename the folder to `finalName` before copying it; an absent `renamed` reads as true.
  */
-export function exportMessage({ path, written, filmsMissing = [], notRead = [] }) {
+export function exportMessage({ path, written, filmsMissing = [], notRead = [], renamed = true, finalName }) {
   const parts = [`Exported ${written} ${plural(written, 'study', 'studies')} to ${path}`];
   if (filmsMissing.length > 0) {
     const n = filmsMissing.length;
@@ -133,6 +137,7 @@ export function exportMessage({ path, written, filmsMissing = [], notRead = [] }
     const n = notRead.length;
     parts.push(`${n} ${plural(n, 'file', 'files')} could not be read (${notRead.join(', ')})`);
   }
+  if (renamed === false) parts.push(`the folder could not be renamed, but it is complete: rename it to ${finalName} before you copy it`);
   return parts.join(' · ');
 }
 
@@ -146,7 +151,8 @@ const OUTSIDE_IMAGE = 'hand levels outside the image';
 const SEGMENTATION_MISSING = 'its saved segmentation is missing';
 const SEGMENTATION_UNREAD = 'its saved segmentation could not be read';
 const MALFORMED = 'malformed';
-const SKIP_REASONS = [ALREADY_IN_LIBRARY, BEING_EDITED, RECORD_DAMAGED, OUTSIDE_IMAGE, SEGMENTATION_MISSING, SEGMENTATION_UNREAD, MALFORMED];
+const MISSING = 'missing from the bundle folder';
+const SKIP_REASONS = [ALREADY_IN_LIBRARY, BEING_EDITED, RECORD_DAMAGED, OUTSIDE_IMAGE, SEGMENTATION_MISSING, SEGMENTATION_UNREAD, MALFORMED, MISSING];
 
 // (HW25, P22) Why a matched film takes none of the bundle's levels.
 const BUNDLE_OUTSIDE = 'outside the image';
@@ -232,12 +238,13 @@ const flagsOf = (study, record) => {
 // parses but recordProblem names something wrong with it.
 const localRecordDamaged = read => read?.status === 'damaged' || (read?.status === 'ok' && recordProblem(read.record) !== null);
 
-// What each entry is, before ids and names are given out: skipped (malformed, being edited, a damaged local file, or a
+// What each entry is, before ids and names are given out: skipped (missing from the bundle folder, when a null study's
+// problems include FOLDER_MISSING; malformed, being edited, a damaged local file, or a
 // losing duplicate, already in the library), an add, or a match with one local study that planMatched settles.
 function decide(entries, locals, { localHashes, localRecords, unsaved }) {
   const found = entries.map(entry => {
     const study = trustedStudy(entry);
-    if (study === null) return { malformed: true };
+    if (study === null) return entry?.problems?.includes?.(FOLDER_MISSING) ? { missing: true } : { malformed: true };
     const local = findLocal(entry, study, locals, localHashes, localRecords);
     return { study, local };
   });
@@ -251,6 +258,7 @@ function decide(entries, locals, { localHashes, localRecords, unsaved }) {
   });
 
   return found.map((item, index) => {
+    if (item.missing) return { skip: MISSING };
     if (item.malformed) return { skip: MALFORMED };
     if (!item.local) return { add: item.study };
     // A study with unsaved edits, or whose annotation file is damaged, is left alone whatever the bundle holds; every
@@ -678,7 +686,9 @@ const count = list => (Array.isArray(list) ? list.length : 0);
 /**
  * (Ruling P8) The line the import prompt shows: `Import from <folder>: ` and its clauses, each only when its count is
  * above 0, joined with ` · `: `<m> to merge` (with ` (<c> conflict|conflicts)` when c > 0), `<f> flags only`,
- * `<a> to add`, `<s> to skip`; then `.`, and, when there are films to add, that the films stay in the folder (S16).
+ * `<a> to add`, `<s> to skip`, `<n> missing` (the skips whose reason is `missing from the bundle folder`, counted apart
+ * from `<s>`); then `.`, and, when there are films to add, that the films stay in the folder (S16). The sentence that
+ * explains the missing films (one film or several) follows the films-stay sentence.
  */
 export function importPromptText(plan, dir) {
   const merging = count(plan.merge);
@@ -688,12 +698,30 @@ export function importPromptText(plan, dir) {
   if (merging > 0) clauses.push(`${merging} to merge${conflicts > 0 ? ` (${conflicts} ${plural(conflicts, 'conflict', 'conflicts')})` : ''}`);
   if (count(plan.flag) > 0) clauses.push(`${plan.flag.length} flags only`);
   if (adding > 0) clauses.push(`${adding} to add`);
-  if (count(plan.skip) > 0) clauses.push(`${plan.skip.length} to skip`);
-  return `Import from ${lastSegment(dir)}: ${clauses.join(' · ')}.${adding > 0 ? ' The films stay in this folder, so keep it where it is.' : ''}`;
+  // Missing films are counted apart. The skip count subtracts them rather than filtering, so a sparse or bare-number
+  // skip list still counts every slot.
+  const missing = Array.isArray(plan.skip) ? plan.skip.filter(skip => skip?.reason === MISSING).length : 0;
+  const skipping = count(plan.skip) - missing;
+  if (skipping > 0) clauses.push(`${skipping} to skip`);
+  if (missing > 0) clauses.push(`${missing} missing`);
+  let text = `Import from ${lastSegment(dir)}: ${clauses.join(' · ')}.${adding > 0 ? ' The films stay in this folder, so keep it where it is.' : ''}`;
+  if (missing > 0) {
+    text += missing === 1
+      ? ' 1 film listed in this bundle is not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include it.'
+      : ` ${missing} films listed in this bundle are not in its folder, usually because the folder was zipped or copied before the export finished. Export again to include them.`;
+  }
+  return text;
 }
 
+// The skip reasons that can number in the hundreds and ask nothing of the person: a toast names five of their films and
+// then how many more. `missing from the bundle folder` (a zip cut short); (2026-12-19, the owner's report) `already in
+// the library`, which is every film when a bundle is imported again into the library it came from: a toast naming all
+// 621 grew off the top of the window. Every other reason is a film to check, and names every film.
+const BULK_REASONS = new Set([ALREADY_IN_LIBRARY, MISSING]);
+
 // 'already in the library: a, b; being edited: c': the skipped names grouped by reason, the known reasons in their
-// order and any other after them, so a count and its names always agree.
+// order and any other after them. Every reason names every film except BULK_REASONS, which name five and then
+// ' and N more'.
 function skipSummary(skipped) {
   const byReason = new Map();
   for (const { fileName, reason } of skipped) {
@@ -701,7 +729,12 @@ function skipSummary(skipped) {
     byReason.get(reason).push(fileName);
   }
   const reasons = [...SKIP_REASONS, ...[...byReason.keys()].filter(reason => !SKIP_REASONS.includes(reason))];
-  return reasons.filter(reason => byReason.has(reason)).map(reason => `${reason}: ${byReason.get(reason).join(', ')}`).join('; ');
+  const named = reason => {
+    const names = byReason.get(reason);
+    return BULK_REASONS.has(reason) && names.length > LISTED
+      ? `${names.slice(0, LISTED).join(', ')} and ${names.length - LISTED} more` : names.join(', ');
+  };
+  return reasons.filter(reason => byReason.has(reason)).map(reason => `${reason}: ${named(reason)}`).join('; ');
 }
 
 // ` · <n> <label>: a (reason), b (reason)`, `listed` names then `, …` (five by default; Infinity names them all); '' for
@@ -713,7 +746,7 @@ function namedClause(list, label, listed = LISTED) {
   return ` · ${list.length} ${label}: ${names.join(', ')}${list.length > listed ? ', …' : ''}`;
 }
 // (The final review's ruling, reversing the five-name cap here) Every film whose bundle levels were refused is named, as
-// skipSummary names every skip: each is a film the person has to check.
+// skipSummary names the films of every other skip reason: each is a film the person has to check.
 const refusedClause = list => namedClause(list, 'without the bundle\'s levels', Infinity);
 
 // What the conflict clause says each choice kept (P21).
@@ -721,7 +754,9 @@ const KEPT = { newer: 'the newer level', library: 'this library\'s', bundle: 'th
 
 /**
  * The toast an import ends with (spec §5.8, plan 2026-12-12 Task 9): `Imported 10 studies, merged 2, skipped 3
- * (already in the library: a, b; being edited: c)`, `flagged F` after the merged count when above 0, then, each only
+ * (already in the library: a, b; being edited: c)` (every reason names every film, except `already in the library` and
+ * `missing from the bundle folder`, which name five and then ` and N more`), `flagged F` after the merged count when
+ * above 0, then, each only
  * when present: the films back in To Review, the conflicts the choice settled, the films not merged (`{ fileName,
  * reason }` each, five named) and those without the bundle's levels (each named), the studies that came without a film,
  * the touched films whose annotation file could not take their flags (ruling 14; final review FW-12) and where an import

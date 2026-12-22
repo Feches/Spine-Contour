@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.11.0
+
+- **Model training, in beta (PR #96).** A new **Model training** tab, between Image calibration and Settings in the
+  sidebar, fine-tunes a bundled model on films annotated in this library, on this computer. Lumbar landmarks, S1
+  endplate and Femoral heads can be trained; Cervical landmarks and Region detector are listed but their starting
+  weights are not published yet. The tab first installs a separate add-on (PyTorch, roughly 1 to 5 GB); the installer
+  does not carry it. **Use this model** puts a tuned model in place of the bundled one for every later run, and **Use
+  bundled** goes back. The page says `Training is in beta. Use at your own risk.` If the tab is never used, nothing
+  changes. Read the release notes before re-segmenting reviewed films with a tuned model: a re-run can take their review
+  marks.
+- **One model reads the lumbar bodies (PR #97).** The vertebral U-Net is removed. Until now its mask decided which
+  levels a film shows; now a level is kept when the four corners HRNet places for it are strong enough (a mean heatmap
+  peak of at least 0.25) and form a usable quadrilateral. A lumbar crop that shows one level or none is read again on
+  the whole film. Settings shows `L1–L5` `HRNet` with nothing to choose. Results already in the library keep their
+  numbers until the film is segmented again.
+- **Estimates where a value was a dash (PR #97).** With exactly one femoral head, PI, PT, PI–LL, L1PA and T4PA are
+  estimated from that head; with C6 placed and C7 not, C2–C7 Cobb, C2–C7 SVA and C7–S1 SVA are estimated from C6. The
+  Measurements panel shows them in grey italics as `≈48.6°` with a note, and never as measured values. Export CSV writes
+  them in columns of their own (`PI estimated`, …) with an `Estimated from` column, and only when an exported film has
+  one. The Find list, the Parameters tab and Export paired CSV keep the dash or the blank.
+- **Next and Previous stay where they were after a status change (PR #98).** They step through the Find list in the
+  order it had when the film was opened, so Mark reviewed or Save edits under a STATUS sort no longer sends them to
+  another part of the list.
+- **A film saved with nothing placed reads Hand-placed (PR #98)** instead of Unsegmented or Failed. Segment leaves it
+  alone, even when it is ticked or already waiting in a batch; Re-segment still runs it and says so first (`You saved it
+  with nothing placed.`).
+- **A large import is fast.** With the Find list on screen, 562 merged films take 22.6 s (2,092.5 s before) and 384
+  take 13.5 s (768 s before), with byte-for-byte the same result. The progress text now changes in place; the list was
+  rebuilt at almost every film.
+- **A half-written export can no longer pass for a whole one.** A bundle is written into `<name> (incomplete)` and gets
+  its real name when it is complete. Closing the window during an export is refused with `Wait for the export to
+  finish.` If the folder cannot be renamed, the message says so and stays until clicked.
+- **An import says when films are missing from the bundle folder.** A folder zipped or copied before the export
+  finished now gives `N missing` in the prompt and `missing from the bundle folder` in the message, not `malformed`.
+  Reading a bundle shows `Reading 120 of 2300…`.
+- **A long import message stays on screen.** Films already in the library are named five at a time (`and 616 more`),
+  and a message is at most half the window high, so its first line can be read.
+
+[Release notes](docs/releases/1.11.0.md)
+
 ## 1.10.0
 
 - **Hand work survives a re-run.** Every run (the Analysis screen's Re-run, the run card, FILM UNAVAILABLE's Re-run, RUN

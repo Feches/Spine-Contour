@@ -52,6 +52,8 @@ test('getState returns the documented initial shape', () => {
   assert.deepEqual(state.fields, []);
   assert.equal(state.dataOpen, true);
   assert.equal(state.toast, '');
+  // (2026-12-17, bundle transfer safety, ruling R10) Whether the toast up is sticky (components/toast.js): none yet.
+  assert.equal(state.toastSticky, false);
 });
 
 test('getState returns a frozen copy that cannot be mutated', () => {

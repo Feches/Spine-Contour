@@ -815,8 +815,9 @@ into A. The native folder pickers are bypassed (plan PB7): the suite calls the F
 `importBundleFrom` and `confirmImport`, and writes each label record through the level editor's own
 `enterLevelEditor`, `setLevelComment`, `saveLevelEdits` and `exitNow` (`renderer/level-editor.js`). No model runs and
 no real film is read (`/measure` needs no graphs); every check is a DOM, store or file read and no screenshot is taken.
-Every selector is a `data-find-key`, a `data-study-id` or a class. Five phases, each on its own launch, in order (d and
-e since 2026-12-12; see "The merged import: phases d and e" below):
+Every selector is a `data-find-key`, a `data-study-id` or a class. Seven phases, each on its own launch, in order (d and
+e since 2026-12-12, see "The merged import: phases d and e" below; f since 2026-12-16, see "The faster import: phase
+f"; g since 2026-12-17, see "Bundle transfer safety: phase g"):
 
 ```
 SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-a node tools/smoke/launch.mjs
@@ -834,18 +835,24 @@ node tools/smoke/cdp.mjs --quit
 SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-e node tools/smoke/launch.mjs
 SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-e SMOKE_PHASE=e node tools/smoke/smoke-bundle.mjs > tools/smoke/out/smoke-bundle-e.txt 2>&1
 node tools/smoke/cdp.mjs --quit
+SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-f node tools/smoke/launch.mjs
+SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-f SMOKE_PHASE=f node tools/smoke/smoke-bundle.mjs > tools/smoke/out/smoke-bundle-f.txt 2>&1
+node tools/smoke/cdp.mjs --quit
+SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-g node tools/smoke/launch.mjs
+SPINE_CONTOUR_USER_DATA=<%TEMP%>/spine-contour-bundle-g SMOKE_PHASE=g node tools/smoke/smoke-bundle.mjs > tools/smoke/out/smoke-bundle-g.txt 2>&1
+node tools/smoke/cdp.mjs --quit
 ```
 
 - **The environment.** Every launch also needs `SPINE_CONTOUR_PYTHON` (the main checkout's
   `.venv/Scripts/python.exe`) and, on this workstation, `TESSERACT_CMD` (the installed app's
   `resources/backend-runtime/_internal/ocr/tesseract.exe`); unset `ELECTRON_RUN_AS_NODE` if the shell exports it.
   The suite reads its profile from `SMOKE_USER_DATA`, else `SPINE_CONTOUR_USER_DATA`, else the phase's own folder
-  (`spine-contour-bundle-a` for a and c, `-b` for b, `-d` for d, `-e` for e, under `%TEMP%`). Run the suite lines from Git Bash, whose `>`
+  (`spine-contour-bundle-a` for a and c, `-b` for b, `-d` for d, `-e` for e, `-f` for f, `-g` for g, under `%TEMP%`). Run the suite lines from Git Bash, whose `>`
   writes the file as the suite prints it (PowerShell 5.1's re-encodes it; see the level editor suite's note).
 - **The profiles.** A is fresh for phase a and KEPT for phase c (`SMOKE_KEEP_PROFILE=1`: phase c reads the
-  library phase a left in A's `studies.json`); B is fresh for phase b; D and E are fresh for phases d and e (neither
-  reuses A: phase c's cleanup empties it). Phases a, b, d and e each first check that their profile holds no real
-  study, so a launch without the wipe fails at once.
+  library phase a left in A's `studies.json`); B is fresh for phase b; D, E, F and G are fresh for phases d, e, f and
+  g (none reuses A: phase c's cleanup empties it). Phases a, b, d, e, f and g each first check that their profile holds
+  no real study, so a launch without the wipe fails at once.
 - **The films and the bundles, all under `%TEMP%`.** `spine-contour-bundle-films\` holds the two canvas-drawn 600x800
   films (ruling S35: both are on disk, so the export streams and hashes both and every match in phases b and c is by
   `film_sha256` against a hashed local film): `bundle-segmented.png`, a grey film whose bytes are its sidecar's
@@ -854,19 +861,27 @@ node tools/smoke/cdp.mjs --quit
   folder actually created from the export's toast and hands it on in `tools/smoke/out/bundle-path.txt` (a → b) and
   `tools/smoke/out/bundle-path-b.txt` (b → c). Phases d and e draw their own films (each its own grey and caption, so
   each hashes apart) into `spine-contour-bundle-films-d\`, and phase d exports each film alone (its row ticked) into
-  `spine-contour-bundle-out-d\`, reading each bundle's folder from its `Exported 1 study to …` toast.
+  `spine-contour-bundle-out-d\`, reading each bundle's folder from its `Exported 1 study to …` toast. Phase f draws its
+  24 films the same way into `spine-contour-bundle-films-f\` and exports them together into
+  `spine-contour-bundle-out-f\`, reading the folder from its `Exported 24 studies to …` toast. Phase g draws its six
+  into `spine-contour-bundle-films-g\` and exports them twice into `spine-contour-bundle-out-g\`, each folder read from
+  its `Exported 6 studies to …` toast; the cut copy of the first is `spine-contour-bundle-out-g\cut\`.
 - **What each phase leaves for the next** (ruling S34; each phase's cleanup runs in `finally`, so a failing phase still
   does its own). Phase a leaves everything: its two studies, the sidecar, the record, the films and its bundle (it
   only resets the store keys it touched). Phase b removes profile B's studies, sidecars and records and keeps its
   bundle and its path file. Phase c removes profile A's studies, sidecars and records, the films folder, both bundle
-  folders and both path files. Phases d and e each remove their own studies, sidecars (and any `.import-backup` copy),
-  records, films and bundles; neither leaves anything for another phase. The profile folders stay (the next fresh
+  folders and both path files. Phases d, e, f and g each remove their own studies, sidecars (and any `.import-backup`
+  copy), records, films and bundles; none leaves anything for another phase. The profile folders stay (the next fresh
   launch wipes them). A phase among a–c that fails means a rerun from phase a: phase a wipes the films folder and its
-  bundle parent before it starts, phase b its own; d and e can be rerun alone.
+  bundle parent before it starts, phase b its own; d, e, f and g can be rerun alone.
 - **Ids** `SP-9400` (the segmented fixture) and `SP-9401` (the unsegmented film); `SP-9402`–`SP-9406` are phase d's
-  films and `SP-9407` phase e's (2026-12-12). B's imported studies take whatever `nextId` gives on B's library and are found by file
-  name. The page-side helper is `window.__bundle` (`study(idOrName)`, `editor()`, a toast log fed by a read-only store
-  subscription, `unsub`), installed by the suite as `smoke-levels.mjs` installs `window.__lv`.
+  films and `SP-9407` phase e's (2026-12-12); `SP-9410`–`SP-9433` are phase f's (2026-12-16) and `SP-9440`–`SP-9445`
+  phase g's (2026-12-17); no other suite uses them. B's imported studies take whatever `nextId` gives on B's library
+  and are found by file name. Phases d, e and f import no new film, so they give out no id; phase g does: its import
+  adds four films, whose ids come from `nextId` (`SP-1000`–`SP-1003` on its fresh profile, once the six are removed),
+  and its cleanup finds them by phase g's file names. The page-side helper is `window.__bundle` (`study(idOrName)`,
+  `editor()`, a toast log fed by a read-only store subscription, `unsub`), installed by the suite as `smoke-levels.mjs`
+  installs `window.__lv`.
 
 What it checks. **Phase a** (17): profile A fresh; `SP-9400`, measured by the real `/measure` on the level editor
 suite's prototype geometry (Region Lumbar, a sidecar with a prediction id), opens on its film restored from the
@@ -926,15 +941,18 @@ already holds instead of replacing it, and changed the texts the suite pins:
   comment, A's levels (each level's state, source and corners, and the heads, as A's record had them) and `saved_at`
   the later of the two records' (B's). Its flags check is now a check of its own, one check more.
 
-**Phase d** (50): profile D fresh; five synthetic films, each measured by the real `/measure`, exported alone and
+**Phase d** (51, the no-console-errors check included): profile D fresh; five synthetic films, each measured by the real `/measure`, exported alone and
 changed in this library before it is imported back.
 
 - `SP-9402`, a conflict (d1, d2): L4 and L2 moved 6 px and saved, exported; here L2 reverted and L4 moved 6 px
   further, saved later. The prompt reads `1 to merge (1 conflict).` with the focus on Cancel; its five option boxes
   (`Hand-edited levels from the bundle`, `Review marks`, `Comments`, `Flags` ticked, `Model results from the bundle
   (replace this library's)` not) and the choice `Same level edited on both sides:` with `keep the newer` pressed (P21).
-  `keep this library's` pressed alone, Import, a MutationObserver over the bar catching every count it drew (`Merging
-  N of 1…` then `Writing N of 1…`, nothing else), the toast `Imported 0 studies, merged 1, skipped 0 · 1 conflict
+  `keep this library's` pressed alone, Import, a MutationObserver over the bar catching every count it drew, from the
+  nodes each repaint adds and from each in-place paint between repaints, read from that paint's own mutation record
+  (the Text node it put in, or a Text node's data; 2026-12-16, ruling R3: never the count's text when the callback
+  runs, which several paints before one microtask checkpoint would all read as the latest) (`Merging N of 1…`
+  then `Writing N of 1…`, nothing else), the toast `Imported 0 studies, merged 1, skipped 0 · 1 conflict
   settled: kept this library's`, the study and its record holding this library's L4 and the bundle's L2. L2 reverted
   again, a fresh import settled by `keep the bundle's` (`… kept the bundle's`, both levels the bundle's). The same
   bundle again: `Nothing to import: already in the library: merge-conflict.png`, no prompt (HW15).
@@ -977,6 +995,106 @@ above, one app at a time; DOM, store and file reads only, no screenshots): phase
 **38/38**, phase d **50/50**, phase e **9/9**. After the final review's fix wave (2026-12-13, `043691b`): a 19/19, b 24/24,
 c 38/38, d **51/51** (FW-9's check in d5), e 9/9.
 
+### The faster import: phase f (2026-12-16)
+
+The faster import (spec `docs/superpowers/specs/2026-12-15-import-speed-design.md`; plan
+`docs/superpowers/plans/2026-12-15-import-speed.md`, Task 5) paints the import's count in place instead of rebuilding
+the Find list per film, redraws only the bar when the import prompt alone changes, and measures through `node:http` in
+the main process. Phase f checks each on screen, on profile F (`%TEMP%\spine-contour-bundle-f`, fresh), with 24
+synthetic films, `SP-9410`–`SP-9433` (`import-speed-9410.png` …, each its own grey and caption), measured by the real
+`/measure`.
+
+- **The merges (f1; ruling P5).** Each film opened from its row and marked reviewed with Mark reviewed (its zero-change
+  annotation file written): each row reads Reviewed and names its file, on disk. Export all toasts `Exported 24 studies
+  to <%TEMP%>\spine-contour-bundle-out-f\spine-contour-export-<date>-<time>`, its manifest naming the 24 films. Then
+  each made a merge: its annotation file deleted (`deleteLabelRecord`) and its `labelFile` and `reviewedAt` cleared
+  through the store, so the bundle's mark comes back as a reviewed-only merge that reaches the write pass. The prompt
+  reads `Import from <bundle>: 24 to merge.`; Cancel. None of these merges makes a `/measure` call.
+- **Measuring (f2).** One warm-up `window.spineContour.measure` with the fixture's request, then 100 sequential calls:
+  all answer, under 600 ms in total; the time is logged (`INFO  f2.`).
+- **Opening the prompt (f3).** An observer on `.studies-table-host`'s children counts the `.studies-table` nodes added:
+  `importBundleFrom` adds exactly 2 (its start and its finally), and the prompt reads the 24 merges.
+- **The prompt redraws only the bar (f4–f6).** With the prompt up, an observer on `.studies-table-host` (childList,
+  subtree) and the `.studies-table` node and its first row kept as the baseline; after each case below, zero mutations
+  and the same two nodes. A native box toggles itself with or without a redraw, so every box case also requires a new
+  `<input>` under its key. f4a: a trusted click on each of the five boxes' labels, twice, each rect read just before the
+  click: the box toggled, focused, the prompt re-planned (unticking Review marks gives `Nothing to import: already in
+  the library: `, five names and ` and 19 more` (all 24 names before `82b3d89`), Import disabled; every other box leaves
+  the 24 merges), and back as it started. f4b:
+  a trusted click on each conflict choice (library, bundle, newer): it alone pressed, focused, the text unchanged. f4c:
+  Space (typed) on the focused Review marks box, twice. f4d: at 1180 x 1100 (`Emulation.setDeviceMetricsOverride`) the
+  table scrolls sideways; set to its end, two clicks on Comments leave `scrollLeft` where it was; 1600 x 1100 put back.
+  f4e (Review Focus 5; ruling R4): the REGION header menu opened by keyboard (focus on its funnel, Enter), then Space on
+  Review marks with focus moved there by `focus()`: exactly one `.studies-table` added (a full rebuild, not the bar
+  alone), the bar redrawn, and the menu drawn again (a new node, the only one, on the table host, its left edge within
+  2 px of the REGION header cell's). Escape with focus on the funnel closes it, the prompt still up; a click puts the
+  box back with no table added. Then, with the menu open again, a trusted click on a box: the press closes the menu
+  first (R16) and the toggle is the bar alone; a menu can stay open across a box change only by keyboard. f5 (a new
+  baseline after f4e): the prompt's controls back as P21; a click on Cancel: the prompt gone, Import bundle… enabled
+  and focused. f6: the prompt again, a new baseline; a click on the Parameters tab, then on the Find tab: the prompt
+  withdrawn, the normal bar back (`export-bundle`).
+- **The import (f7).** Precondition: no level editor, measurement draft or film window names a phase-f film (each would
+  add a rebuild in step 6). Exactly 3 `.studies-table` nodes added (the start, step 6's state change, the finally), the
+  host still in the document; the toast `Imported 0 studies, merged 24, skipped 0`; every count recorded by
+  `watchProgress` reads `Merging|Writing N of 24…`, every Merging before every Writing, `Writing 0 of 24…` among them
+  and `Writing 24 of 24…` last; no count left after; the 24 rows read Reviewed again. The time from the call to the
+  toast and the texts recorded are logged (`INFO  f7.`).
+- **Leaving mid-import (f8; Review Focus 2).** Made merges again; then, in one evaluate, `confirmImport()`, the screen
+  set to Calibration, a zero-delay timer, `flagsBusy` read, the screen set back to Studies and the count read at once.
+  `flagsBusy` reads `import` (the import was still running: the case ran), the fresh screen shows `Merging|Writing N of
+  24…`, the import ends with the same toast, no page error meanwhile, every count recorded matches, and the 24 rows read
+  Reviewed. `busy`, `shown` and the texts recorded are logged (`INFO  f8.`).
+
+The toast log records a toast only when it differs from the last one it saw, so f7 and f8 each empty the store's
+`toast` before their import (both end with the same sentence). Phase f removes its own studies, sidecars, records,
+films and bundles in `finally`. **Phase f** (46, the no-console-errors check included).
+
+**Known baseline** (2026-12-16, branch `claude/import-speed`, the six phases in order on fresh `%TEMP%` profiles as
+above, one app at a time; DOM, store and file reads only, no screenshots): phase a **19/19**, b **24/24**, c **38/38**,
+d **51/51**, e **9/9**, f **46/46**. Logged: f2 104 ms for the 100 calls; f7 277 ms from the call to the toast, 50
+count texts (`Merging 0 of 24…` to `Merging 24 of 24…`, then `Writing 0 of 24…` to `Writing 24 of 24…`); f8 `busy`
+`import`, `shown` `Writing 0 of 24…`.
+
+### Bundle transfer safety: phase g (2026-12-17)
+
+Bundle transfer safety (spec `docs/superpowers/specs/2026-12-17-bundle-transfer-safety-design.md`; plan
+`docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md`, Task 5; ruling PR4) writes an export under `<name>
+(incomplete)` and renames it when complete, refuses to close the window while an export runs, skips a film whose study
+folder is not in the bundle as `missing from the bundle folder`, and shows the read's count in the bar from the Import
+bundle… click until the prompt opens. Phase g checks each on screen, on profile G (`%TEMP%\spine-contour-bundle-g`,
+fresh), with six synthetic films, `SP-9440`–`SP-9445` (`transfer-safety-9440.png` …, each its own grey and caption),
+built as phase f's are (`writeFilm`, `injectSegmented`).
+
+- **g1.** The six exported together: the toast `Exported 6 studies to
+  <%TEMP%>\spine-contour-bundle-out-g\spine-contour-export-<date>-<time>`; `spine-contour-bundle-out-g\` holds that one
+  folder and no name ending ` (incomplete)`; its manifest lists the six films.
+- **g2.** A second export, in one evaluate as d3's import: `exportBundleTo` called, a cancelable `beforeunload`
+  dispatched (refused: `defaultPrevented`, the toast `Wait for the export to finish.`), the call awaited, then a second
+  dispatch, not refused. The export completes with the same toast in a folder other than g1's (the base name carries
+  the clock minute, so it is `-2` only when it falls in g1's minute; `-2` is not required); both folders hold a
+  `manifest.json` listing the six; no name ending ` (incomplete)`.
+- **g3.** g1's bundle copied to `cut`, the study folders of its 2nd and 5th manifest rows deleted, the six removed from
+  the library (`removeStudiesById`). Then, as f3: the Find tab, the observers (`watchTables`, `watchProgress`), and
+  `importBundleFrom(cut)` (not `importFrom`, whose `findTab()` would add a rebuild under the observers). The prompt reads
+  `Import from cut: 4 to add · 2 missing. The films stay in this folder, so keep it where it is. 2 films listed in this
+  bundle are not in its folder, usually because the folder was zipped or copied before the export finished. Export again
+  to include them.` (`promptText(dir, { add, missing })`: `<n> missing` after `<s> to skip`, then its sentence after the
+  keep-the-folder one; with `missing` 0 every other caller's line is as before); `.studies-table` replaced exactly 2
+  times; the counts the bar showed start with `Reading the bundle…`, include `Reading 6 of 6…`, and each reads one of
+  the two forms. The texts recorded are logged (`INFO  g3.`).
+- **g4.** Import toasts `Imported 4 studies, merged 0, skipped 2 (missing from the bundle folder: <2nd>, <5th>)`, the
+  names in manifest order; the library holds the four films the cut bundle still had (by file name, each film inside
+  `cut`) and neither missing one. Their ids come from `nextId` (logged, `INFO  g4.`).
+
+Phase g removes its six (if still there), the four its import added (found by file name), their sidecars and records,
+its films and both bundles in `finally`. **Phase g** (15, the no-console-errors check included).
+
+**Known baseline** (2026-12-17, branch `claude/import-speed`; phase g, then a–f in order, on fresh `%TEMP%` profiles as
+above, one app at a time; DOM, store and file reads only, no screenshots): phase g **15/15**, a **19/19**, b **24/24**, c
+**38/38**, d **51/51**, e **9/9**, f **46/46**. Logged: g2's folder `spine-contour-export-<date>-<time>-2` (the same
+minute as g1's); g3 three count texts, `Reading the bundle…`, `Reading 0 of 6…`, `Reading 6 of 6…`; g4 the ids
+`SP-1000`–`SP-1003`.
+
 ## Running the Re-segment suite
 
 `smoke-resegment.mjs` (2026-12-12, hand work through re-runs and imports, plan Task 11) drives re-runs that keep hand
@@ -1008,12 +1126,14 @@ toolbar's Re-run disabled, titled `Save or discard this film's edits before re-r
 asking `… 1 film with unsaved edits will be skipped.` and ending `Re-segmented 0 of 1 film. · 1 skipped with unsaved
 edits: reseg-a`; `{` written into B's record, the toolbar's Re-run toasting `Could not re-run: its annotation file is
 damaged.` with B's result untouched; a seeded `review_moved` line shown as `Re-run moved L3 since the review — check
-it` and cleared by Mark reviewed; while a bundle import reads, the Re-segment button disabled and a forced click
-opening no prompt, enabled again once the import ends; no console errors. Cleanup in `finally` removes both studies,
+it` and cleared by Mark reviewed; while a bundle import reads, no Re-segment button: the bar shows `Reading the
+bundle…` in its place (C7), no Re-segment prompt opens, and `flagsBusy` reads `import`; the button back, enabled again
+once the import ends; no console errors. Cleanup in `finally` removes both studies,
 their stashed editor, sidecars and records, and the empty folder the refused import read.
 
 **Known baseline** (2026-12-13, branch `claude/hand-work-reruns`, a fresh launch, the CPU processor): **33/33**; after
-the final review's fix wave (FW-8's and FW-10's checks), **35/35**.
+the final review's fix wave (FW-8's and FW-10's checks), **35/35**. With check 9 rewritten for C7 (2026-12-17, branch
+`claude/import-speed`, bundle transfer safety Task 5), **35/35**.
 
 **`smoke-persist.mjs` (2026-12-12, HW2).** Phase restart's section E re-runs SP-9000, the same film with the same model,
 so the re-run now keeps the review mark: the store patch that seeds the failure also seeds `reviewedAt:

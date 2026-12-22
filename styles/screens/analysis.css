@@ -933,6 +933,8 @@ button.viewer-step:disabled { opacity: .35; cursor: not-allowed; }
   color: var(--ink);
 }
 
+.meas-row[data-estimated] .meas-value { width: auto; min-width: 64px; color: var(--muted); font-style: italic; }
+
 .meas-disclosure {
   align-self: flex-start;
   padding: 6px 12px;

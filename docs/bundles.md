@@ -19,8 +19,8 @@ A bundle is not the measurements CSV. The CSV export stays its own file for spre
 
 ## What a bundle holds
 
-A bundle is a plain folder (B2), not an archive. You can open it, copy it to a stick or a share, and delete it like any
-other folder.
+A bundle is a plain folder (B2), not an archive. You can open it, delete it and, once its name no longer ends in
+`(incomplete)`, copy it to a stick or a share like any other folder.
 
 ```
 spine-contour-export-2026-10-15-1432/
@@ -35,12 +35,13 @@ spine-contour-export-2026-10-15-1432/
 ```
 
 - **The folder's name** is `spine-contour-export-` and the date and time of the export on your clock. If the folder you
-  chose already holds one of that name, the new one takes `-2`, `-3` (S1).
+  chose already holds a file or folder of that name, or a leftover `<name> (incomplete)`, the new one takes `-2`, `-3`
+  (S1).
 - **A film's folder** is its file name without the extension, made safe for every file system, with `-2`, `-3` for a
   second film of the same name. Names never end in a dot or a space (S10).
 - **`study.json`** is the study as the library holds it: its name, view, region, subject, timepoint, film date, note,
-  clinical fields, measurements, geometry, review mark, flags (2026-11-16) and the comment on its label record. Only the
-  film's location is left out.
+  clinical fields, measurements, geometry, review mark, flags (2026-11-16), the comment on its label record and whether
+  it was saved with nothing placed (`handEmpty`, 1.11.0). Only the film's location is left out.
 - **`prediction.json`** is the model's result for the film (the same sidecar the app keeps in its data folder). A film
   with no model run, a film placed by hand included, has none.
 - **The label record** is the file Save edits writes (see [the level editor](level-editor.md#the-label-record)), under the
@@ -51,7 +52,11 @@ spine-contour-export-2026-10-15-1432/
   re-run it, window it on its full bit depth and move it like any film. The manifest records the film's SHA-256, which
   is how an import recognises a film it already holds.
 - **`manifest.json`** lists the films and is written last. A folder cut off mid-export has no manifest, and Import
-  refuses it with `This folder is not a Spine Contour bundle.` Delete such a folder and export again.
+  refuses it with `This folder is not a Spine Contour bundle.` Delete such a folder and export again. The whole export is
+  also written under `<name> (incomplete)` and renamed to `<name>` only once the manifest is there, so a folder still
+  named `(incomplete)` is not a whole bundle (do not copy or zip it), unless the export's message said the folder could
+  not be renamed but is complete. Such a folder holds `manifest.json`, which is written last; rename it to the name the
+  message gave before you copy it.
 
 Demo studies are never exported.
 
@@ -60,7 +65,12 @@ Demo studies are never exported.
 On the **Find** tab, beside Delete, the button reads **Export all**, or **Export N selected** when you have ticked rows.
 It follows the same rule as the CSV export (B6): the ticked rows that are visible, or every visible row when none is
 ticked, so the search box and the workspace and folder filters decide what goes in. Choose the folder to put the bundle
-in; cancelling does nothing. The button reads `Exporting…` until the toast.
+in; cancelling does nothing. The button reads `Exporting…` until the toast, and closing the window meanwhile is
+refused with the toast `Wait for the export to finish.` (2026-12-17). The bundle is written into
+`<name> (incomplete)` and renamed to `<name>` when it is done. A leftover `(incomplete)` folder from an export that
+failed is never reused: the next export takes `<name>-2` and leaves it alone. When a synced or scanned parent folder
+(OneDrive, Google Drive, antivirus) holds the new folder, the rename is retried up to 5 times, 200 ms apart. If it
+still cannot happen, the export is complete under its working name and the toast says to rename it.
 
 The button is disabled, with the reason in its tooltip, while a run or a batch is in flight, while studies are not being
 saved (the tooltip names why), while another export or an import is running, and when no study is visible. It asks for no
@@ -76,12 +86,16 @@ The toast reads `Exported 12 studies to <the folder>`. When it can say more it a
   own file name) or a scale reference (named `<film> calibration`) exists in the library but could not be read, so that
   one piece is left out and the rest of the study is written (S37, S40). A study with no file name is named by its
   folder in the bundle.
+- `· the folder could not be renamed, but it is complete: rename it to <name> before you copy it`, last, when the rename
+  described above never happened. This toast stays until you click it (or the next toast replaces it), so it is still
+  there when you come back to a long export; every other toast goes by itself (2026-12-17).
 
 If the folder you chose cannot take the files, because the stick is full or the folder is read-only, the export stops
 instead with a sentence such as `The film a.png could not be written to the bundle. Is the folder full or read-only?`
 (or the same for a sidecar, a label record or a calibration reference) (S39). A film is reported as not found only when
-it was not there to copy, never because the bundle's folder refused it. The half-written bundle has no manifest, so
-Import refuses it: delete it, free some space or choose another folder, and export again.
+it was not there to copy, never because the bundle's folder refused it. The half-written bundle keeps its
+`<name> (incomplete)` name and has no manifest, so Import refuses it: delete it, free some space or choose another
+folder, and export again.
 
 ## Importing
 
@@ -112,7 +126,9 @@ Find bar instead of the usual buttons (ruling P8):
 > [Import]  [Cancel]
 
 Each count shows only when it is above 0, in that order and joined with ` · `; ` (1 conflict)` (or `(N conflicts)`)
-shows only when there are conflicts, and the last sentence only when there are films to add. The four boxes start ticked
+shows only when there are conflicts, and the sentence `The films stay in this folder…` only when there are films to
+add. When films are missing from the bundle folder (below), the counts end with `N missing` and the prompt ends with one
+more sentence about them, after `The films stay in this folder…` when that shows. The four boxes start ticked
 and the fifth unticked, and `keep the newer` starts pressed (P21 pins these labels). Ticking a box or pressing a choice
 plans the import again over what was already read and redraws the counts; nothing is read again. A choice that leaves
 nothing to import shows the nothing-to-import sentence below in place of the counts, and Import stays disabled until a
@@ -135,13 +151,24 @@ bundle written by a newer Spine Contour than the one importing it with `This bun
   `being edited` (the film has unsaved edits), `annotation file damaged`, `hand levels outside the image`, `its saved
   segmentation is missing` or `malformed`. A damaged file in the bundle (a `study.json`, label record, model result or
   scale reference that cannot be read) makes that one film `malformed` and never stops the others (S38).
+- **A film whose folder is not in the bundle folder** is skipped as `missing from the bundle folder`, not `malformed`.
+  It happens when the folder was zipped or copied before the export finished. The prompt counts these apart (`523
+  missing`) and says so in a plain sentence ending `Export again to include them.`; the toasts name the first five and
+  then how many more (`… and 518 more`). (2026-12-19) The skips `already in the library` are named the same way: an
+  import into the library a bundle came from skips every film as already there, and naming all 621 ran the toast off
+  the top of the window. Every other reason still names every film: each is a film to check. A folder that is there
+  but empty (a zip cut inside one folder) stays `malformed`. However long, a toast is at most half the window high, so
+  its first line stays in view; what does not fit is cut off at the bottom. Only the toast that asks you to rename the
+  folder can be scrolled.
 
 The import button is disabled, like Export, while a run, a batch (Segment or Re-segment), an export or another import
-is in flight, and while studies are not being saved. While an import reads files it reads `Importing…`, and the bar's
-other actions wait for it (S25, S30): Segment and Re-segment among them. The prompt is withdrawn if the library changes
-before you answer (a run ending, a subject typed in the list, a film added) because its plan was made against the list
-as it was (S26); press **Import bundle…** again. If the library changed while the bundle was being read, a toast says so
-and no prompt appears (S29).
+is in flight, and while studies are not being saved. While an import reads files it reads `Importing…` (S30), and the
+bar's other actions wait for it (S25). Once the folder is chosen, Segment and Re-segment give way to a count (2026-12-17):
+`Reading the bundle…`, then `Reading 120 of 2300…` as the bundle is read. It stays at `Reading 2300 of 2300…` while this
+library's own films are compared, until the prompt or the toast replaces it. The prompt is withdrawn if the library
+changes before you answer (a run ending, a subject typed in the list, a film added) because its plan was made against
+the list as it was (S26); press **Import bundle…** again. If the library changed while the bundle was being read, a
+toast says so and no prompt appears (S29).
 
 **While the confirmed import runs** (P7, P19), the bar reads `Merging 3 of 12…` while it measures the merged films, then
 `Writing 3 of 12…` while it writes their annotation files. There is no Stop: the import runs to its one state change
@@ -180,7 +207,8 @@ keeps its own stored result. After the counts, when they apply:
   import`, `it could not be merged`, and `its own stored result could not be put back` (see "Limits" below).
 - `· 1 without the bundle's levels: e.dcm (outside the image)`: matched films that took none of the bundle's levels,
   because they fall outside the base image or because the bundle's annotation file is damaged (`its annotation file is
-  damaged`); every one is named, as the skips are. Such a film still takes the bundle's comment, mark and flags as the boxes say,
+  damaged`); every one is named, as the skips are, except that the skips under `missing from the bundle folder` and
+  `already in the library` name five and then how many more. Such a film still takes the bundle's comment, mark and flags as the boxes say,
   and is named whatever it ended as, `already in the library` included (the nothing-to-import toast names it too).
 - `· 2 without film (x.dcm, y.dcm)`: those studies came in without a film (see below).
 - `· 1 not added because the library changed (z.dcm); import the bundle again`: a film was added by another route while
@@ -241,6 +269,7 @@ newer-wins gate for the film as a whole.
 | held; it has a model result whose stored result is missing or not its own, the bundle has none, and either side has a hand level it would show or an annotation file the merge would rewrite (P16; final review FW-4) | skipped, `its saved segmentation is missing` |
 | held; its own stored result is there but could not be read (another program holds it open, or the file is not a stored result), and it would have been the base (final review FW-5) | skipped, `its saved segmentation could not be read` |
 | `study.json` or a named label record missing or damaged, a model result or scale reference damaged, or a path outside its folder | skipped, `malformed` |
+| a study folder the manifest lists is not in the bundle folder | skipped, `missing from the bundle folder` |
 
 **The base** (HW13) is a model result:
 
@@ -398,6 +427,10 @@ These are known and left as they are (P20, and the reviews of plan 2026-12-12 Ta
   file. That happens when the last check names it `changed during the import`, or when the import stops part-way
   before its one state change: only stored results are put back. Importing the bundle again repairs it. The refusals
   that hold while an import runs (above) make this nearly unreachable.
+- **A film saved with nothing placed does not bring that mark to a film the library already holds** (1.11.0). Added as a
+  new study it arrives Hand-placed, but where the library holds the same film as Failed or Unsegmented the merge finds
+  nothing to change and skips it as `already in the library`. Save it with nothing placed there too. A film whose
+  levels were unchecked by hand is merged, since its annotation file holds those hides.
 
 ## A study that arrives without its film
 
@@ -423,7 +456,12 @@ as flagged, leaves `saved_at` byte-identical, and the lock is seen in flight. Si
 profile, covers the merge itself (a conflict settled each way, the same bundle twice, a reviewed-only bundle film back
 in To Review, a bundle-base film whose record is not written getting its own stored result back, a failed local film
 taking the bundle's result, a film with no base, the prompt's boxes and progress, the window refusing to close), and
-phase `e` the Analysis screen's refusals while an import runs. The pure planner has unit tests in `test/bundle.test.js`
-and `test/hand-merge.test.js`, the confirm's passes in `test/import-merge.test.js`, the main-process module in
-`test/bundle-io.test.js`, and the channels in `test/api.test.js` and `test/api-persistence.test.js`. The human gate
-(plan 2026-12-12 Task 12) is the owner's, on a copy of the real library.
+phase `e` the Analysis screen's refusals while an import runs. Phase `f` (2026-12-16) covers the faster import and phase
+`g` (2026-12-17) the `(incomplete)` folder, the films missing from a cut folder and the read count. The pure planner has
+unit tests in `test/bundle.test.js` and `test/hand-merge.test.js`, the confirm's passes in `test/import-merge.test.js`,
+the main-process module in `test/bundle-io.test.js`, and the channels in `test/api.test.js` and
+`test/api-persistence.test.js`. The human gate
+(plan 2026-12-12 Task 12) is the owner's, on a copy of the real library. On copies of a library of 2,300 films an
+import of 562 merges took 22.6 s and one of 384 took 13.5 s, each byte for byte what 1.10.0 writes, and a full export
+took 32.7 s (2026-12-17; the gate is in the Ledger of
+`docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md`).

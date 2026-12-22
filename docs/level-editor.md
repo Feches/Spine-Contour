@@ -98,6 +98,12 @@ annotator checked and found absent teaches the model "not here"; a level nobody 
 counting it as absent would teach it the wrong thing. Each level also records who set its state (`source`): `model`,
 `annotator` or `film_type`.
 
+The Training use column is what the record is meant for. The **Model training** tab (beta, 1.11.0) uses less of it: every
+placed level (`segmented`, `edited` or `manual`) is a target of equal weight, whoever placed it, and the error pairs are
+not used. For the landmark models and S1 a level not visible teaches nothing, the same as one not placed; the femoral
+model reads a head marked not visible as background, and the region detector reads a region whose levels are all marked
+not visible as absent.
+
 ### Film-type defaults
 
 A film opens with the groups its type shows visible and the rest not visible (`source: film_type`) (D5, D6):
@@ -127,7 +133,9 @@ The note never shows a value. Unchecking the level being placed cancels the plac
 measurements, so they have notes: unchecking T1 on a cervical or full-spine film says `T1 slope will show —`, and
 unchecking T4 on a lumbar or full-spine film says `T4PA will show —` (D12, which said T1 and T4 feed nothing, is
 superseded). On a film outside a measurement's family (T1 on a lumbar film, T4 on a cervical one) the point is kept and
-drawn but the note stays silent.
+drawn but the note stays silent. Since 1.11.0 the panel can show an estimate, marked `≈`, where the note still says a
+dash: with one femoral head left visible, or with C6 placed when C7 is unchecked (see
+[partial segmentation](partial-segmentation.md#estimated-values)).
 
 Entering edit mode and Save edits re-apply the levels the editor holds hidden or unplaced to the stored geometry when
 the two disagree (a re-measure that failed, or a run that overtook the editor), so the stage and the record never keep
@@ -138,7 +146,10 @@ only over numbers the record agrees with.
 
 Outside edit mode the mask overlay colours a level only while the study's geometry holds it, so an unchecked level's
 pixels are no longer painted; checking it again or RESET TO PREDICTION brings the colour back (the stored image is
-untouched).
+untouched). The colour is always the model's own mask: after you move a level its outline follows and the colour stays
+where the model put it, and a level placed where the model found nothing has an outline and no colour (issue #100, open
+in 1.11.0). Measurements use the corners, not the colour. **Toggle segmentation overlay** hides the colour and keeps the
+outlines.
 
 ### T1 slope and T4 pelvic angle
 
@@ -157,9 +168,10 @@ read from them. Both come from the backend's `/measure`; the renderer displays t
   to the cervical family (a cervical or full-spine film). It needs the T1 endplate with two distinct points.
 
 A measurement whose input is missing, or whose film is outside its family, reads a dash in the panel and the grid and
-an empty cell in the CSV, never a number. The Measurements panel gains **T4 PELVIC ANGLE** after L1 PELVIC ANGLE and
-**T1 SLOPE** after C2–C7 SVA; clicking a row selects its construction (`selectedLevel` `'T4PA'` or `'T1S'`): T4PA draws
-the two segments from the hip axis to the T4 centroid and to the S1 midpoint, T1S draws the T1 line with a dashed
+an empty cell in the CSV, never a number (since 1.11.0 the panel shows T4PA as a marked estimate when exactly one
+femoral head is placed; T1 slope is never estimated). The Measurements panel gains **T4 PELVIC ANGLE** after L1 PELVIC
+ANGLE and **T1 SLOPE** after C2–C7 SVA; clicking a row selects its construction (`selectedLevel` `'T4PA'` or `'T1S'`):
+T4PA draws the two segments from the hip axis to the T4 centroid and to the S1 midpoint, T1S draws the T1 line with a dashed
 horizontal through its midpoint. Outside edit mode the stage draws the T1 endplate as a line in T1's colour and the T4
 centroid as a cross in T4's, on every region. The Parameters grid has a **T4PA** column and a **T1 slope** column, and
 both CSV exports carry `T4PA` and `T1 slope (deg)`. No model places T1 or T4, so a prediction never produces either
@@ -482,7 +494,10 @@ With nothing ticked it reads `Re-segment selected`, disabled, titled `Tick the s
 first, in the bar: `Counting hand-edited films…`, then `Re-segment 2 films with the current models? Your hand-edited
 levels on 1 film are kept. Films stay reviewed unless the model moves a level you didn't edit.`, with a clause for the
 films that will be skipped, and **Re-segment** and **Cancel**. A film skipped with unsaved edits is counted there
-alone, not among the films whose hand-edited levels are kept. Changing the ticks withdraws the prompt. While it runs
+alone, not among the films whose hand-edited levels are kept. A ticked film saved with nothing placed (issue #81) is
+run too, and the prompt names it apart from the films whose hand-edited levels are kept (`1 of them was saved with
+nothing placed.`, or `You saved it with nothing placed.` when it is the only film ticked). Changing the ticks withdraws
+the prompt. While it runs
 the bar shows the batch's count and Stop, and it ends with `Re-segmented 2 of 2 films. · 2 kept their review mark`, then
 `· N back in To Review`, `· N skipped with unsaved edits: …`, `· N not re-run: … (reason)`, today's clauses and `· 1
 annotation file not updated: …` (`2 annotation files`), each only when it applies. It is disabled, and refuses, while an
@@ -559,16 +574,34 @@ first or never ran. The first level committed on a film that had failed clears t
 write, so the film never reads Unsegmented in between: the Failed pill, the header's `Last run failed` note and the
 FAILED card go, and Mark reviewed is enabled. The pill is Needs review's tint with Unsegmented's hollow dot (the dot
 means no model ran). A Hand-placed film sorts after Needs review and before Segmented, counts as TO REVIEW in the
-Studies summary, and Mark reviewed turns it Reviewed; Unmark reviewed returns it to Hand-placed. A later failed re-run
-reads Failed again, and a successful re-run makes it a model result again (since 2026-12-12, HW6): every level placed
-by hand keeps its place and is written against the new model in the rewritten record, as `edited` with the new model's
-`model_corners` (`manual` where the model still has none for that level), the levels never placed come from the model, and
-that unreviews a reviewed film, since levels appeared that its reviewer never saw. A film whose placed levels were never
-saved is skipped as unsaved instead (see "Entering and leaving"). A demo study never reads Hand-placed. A projection that measures nothing (a cervical or full-spine
+Studies summary, and Mark reviewed turns it Reviewed (except a film saved with nothing placed, below); Unmark reviewed
+returns it to Hand-placed. A later failed re-run reads Failed again, and a successful re-run makes it a model result
+again (since 2026-12-12, HW6): every level placed by hand keeps its place and is written against the new model in the
+rewritten record, as `edited` with the new model's `model_corners` (`manual` where the model still has none for that
+level), the levels never placed come from the model, and that unreviews a reviewed film, since levels appeared that its
+reviewer never saw. A film whose placed levels were never saved is skipped as unsaved instead (see "Entering and
+leaving"). A demo study never reads Hand-placed. A projection that measures nothing (a cervical or full-spine
 reading with no anterior side, R7) is not committed, so a film stays Failed until one is. Taking every level off again
 (Discard after placing, CLEAR on the only placed level, or unchecking it) leaves the film no result at all: nothing is
 sent to `/measure`, and the film returns to what the editor found when Edit was clicked: Failed with the failure it held then, or
-Unsegmented when it held none, as a film that never ran or a hand-placed film reopened in a later session (the round's final review, I1).
+Unsegmented when it held none, as a film that never ran or a hand-placed film reopened in a later session (the round's
+final review, I1), until Save edits records that nothing is placed (next paragraph).
+
+(Issue #81, PR #98; 2026-12-18) Pressing **Save edits** on such a film with nothing placed, every level never placed
+or unchecked, records that decision: the film reads **Hand-placed**, ahead of any failure it was opened with, until a
+run or a Region change clears the mark. It counts as TO REVIEW, but Mark reviewed stays blocked on it, since nothing
+is placed. The Find tab's **Segment N unsegmented** and **Segment N selected** leave it alone, ticked or not. The note
+beside the button names the films it leaves alone the way their rows read (`1 already segmented · 1 hand-placed`,
+`All selected studies are hand-placed`), and a batch that meets one saved this way while it waited in the queue names
+it in its closing toast (`1 not run: name (saved with nothing placed)`). **Re-segment** is how to ask the models to try
+it again, and its prompt says so (`You saved it with nothing placed.`): a successful run
+keeps every level that was unchecked hidden, and a failed one reads Failed.
+
+The mark is the study's optional `handEmpty` key, not part of the label record. Three limits: the strip on the film still
+reads UNSEGMENTED or FAILED, with `Run segmentation`, under the Hand-placed pill; a bundle does not bring the mark to a
+film the other library already holds ([bundles](bundles.md#limits)); and a film saved empty before 1.11.0 has no mark, and
+its editor reads `NOTHING TO SAVE` until something changes, so change the comment or uncheck a level and press Save edits
+again (a level placed and then removed is no change).
 
 ~~A film whose segmentation failed keeps its Failed status after levels are placed on it by hand: it still sorts first
 and blocks Mark reviewed until a run succeeds or the owner decides otherwise (R24, on the human gate's checklist).~~

@@ -86,4 +86,61 @@ async function postForm(url, form, { signal, onProgress, idleMs = 60000 } = {}) 
   });
 }
 
-module.exports = { postForm, normalizePerformance, normalizeProcessors };
+// A minute, so a slow machine is not cut off (final review FW-3). The call goes through node:http, not the global fetch:
+// Electron 44's fetch costs about 14 ms a call in the main process, and an import measures hundreds of films. Every
+// rejection keeps the wording fetch gave it, so the editor's toasts and a re-run's stored processingError do not change.
+const MEASURE_TIMEOUT_MS = 60000;
+
+function measureGeometry({ baseUrl, geometry, timeoutMs = MEASURE_TIMEOUT_MS }) {
+  const body = Buffer.from(JSON.stringify(geometry), 'utf8');
+  const signal = AbortSignal.timeout(timeoutMs);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let request;
+    let responded = false;
+    const onAbort = () => request?.destroy();
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      error ? reject(error) : resolve(value);
+    };
+    const parse = (text) => { try { return { value: JSON.parse(text) }; } catch (error) { return { error }; } };
+    request = http.request(`${baseUrl}/measure`, {
+      method: 'POST',
+      agent: false,
+      headers: { 'content-type': 'application/json', 'content-length': body.length },
+    }, (response) => {
+      responded = true;
+      const ok = response.statusCode >= 200 && response.statusCode < 300;
+      const chunks = [];
+      let bodyError = null;
+      let ended = false;
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('error', (error) => { bodyError = error; });
+      response.on('end', () => { ended = true; });
+      response.on('close', () => {
+        try {
+          const failed = bodyError || !ended || !response.complete;
+          if (ok) {
+            if (signal.aborted && failed) return finish(signal.reason);
+            if (failed) return finish(new TypeError('terminated'));
+            const parsed = parse(new TextDecoder('utf-8').decode(Buffer.concat(chunks)));
+            return parsed.error ? finish(parsed.error) : finish(null, parsed.value);
+          }
+          const parsed = failed ? { error: true } : parse(new TextDecoder('utf-8').decode(Buffer.concat(chunks)));
+          const detail = parsed.error ? {} : parsed.value;
+          finish(new Error(detail.detail || `Measurement update failed with status ${response.statusCode}.`));
+        } catch (error) {
+          finish(error);
+        }
+      });
+    });
+    // Once a response has started, its own 'error'/'close' path settles the call (fetch: 'terminated' or the status sentence).
+    request.on('error', () => responded || finish(signal.aborted ? signal.reason : new TypeError('fetch failed')));
+    signal.addEventListener('abort', onAbort, { once: true });
+    request.end(body);
+  });
+}
+
+module.exports = { postForm, normalizePerformance, normalizeProcessors, measureGeometry, MEASURE_TIMEOUT_MS };

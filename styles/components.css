@@ -296,12 +296,22 @@
   transition: opacity .18s ease, transform .18s ease;
   z-index: 40;
   max-width: min(420px, calc(100vw - 48px));
+  /* (2026-12-19, the owner's report) A toast grows up from the bottom: a long one (an import naming hundreds of films)
+     ran off the top of the window, its first line unreadable. Capped at half the window, it keeps its first line in
+     view; a sticky toast, which takes pointer events, scrolls. */
+  max-height: 50vh;
+  overflow-y: auto;
   text-align: center;
 }
 .toast-visible {
   opacity: 1;
   transform: translate(-50%, 0);
   animation: riseIn .18s ease both;
+}
+/* (2026-12-17, ruling R10) A sticky toast has no dismiss timer: a click dismisses it. Only a visible one has the class. */
+.toast-sticky {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 /* Sidebar */

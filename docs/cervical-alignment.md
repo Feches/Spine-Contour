@@ -12,6 +12,9 @@ the measurements recalculate and the corrected geometry is saved with the study.
 Reset restores the original prediction. Cervical results are included in the
 Parameters table and CSV exports. A missing anchor leaves its dependent value
 absent. The cervical model reads the whole radiograph without a crop detector.
+Since 1.11.0, when C6 is placed and C7 is not, the Measurements panel shows C2–C7 Cobb
+and SVA estimated from C6, marked `≈`; in effect they are C2–C6 values
+([estimated values](partial-segmentation.md#estimated-values)).
 
 Segmental lordosis and disc angulation are also available; see [segmental angles](segmental-angles.md).
 

@@ -25,7 +25,7 @@ import { getState, setState, subscribe } from '../store.js';
 import {
   selectFile, pathForFile, deletePrediction, deleteLabelRecord, persistenceDisabledReason, chooseFolder, exportBundle,
   readBundle, hashFilms, importBundle, readLabelRecord, predictionFacts, measure, backupPredictions,
-  settlePredictionBackups,
+  settlePredictionBackups, onBundleReadProgress,
 } from '../api.js';
 import { showToast } from '../components/toast.js';
 import { displayStatus, REVIEW_IMPORTING, WAIT_FOR_EXPORT } from '../data/status.js';
@@ -43,7 +43,7 @@ import {
 import {
   CHANGED_DURING_IMPORT, stillPlanned, actionsToPlace, settleRequest, lostAdds, measureMerges, writeMerges,
 } from '../data/import-merge.js';
-import { hasStoredImage } from '../data/predictions.js';
+import { hasStoredImage, isHandEmpty } from '../data/predictions.js';
 import { appVersion } from '../data/label-record.js';
 import {
   planBatch, progressText, WAIT_FOR_BATCH, WAIT_FOR_RUN, planResegment, resegmentPromptText, COUNTING_TEXT, isQueued,
@@ -122,6 +122,8 @@ export function newStudy({ id, fileName, filePath, workspaceFolder = null }) {
     measurements: null, geometry: null, qc: null, clinical: {},
     // (1.0.13) the last failed attempt's reason; (2026-10-01, issue #39) and when it failed.
     processingError: null, processingErrorAt: null,
+    // (issue #81) set by Save edits on a film with nothing placed; cleared by a run or a Region change.
+    handEmpty: false,
   };
 }
 
@@ -555,6 +557,24 @@ function sameKey(a, b) {
   return a !== null && b !== null && a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
+// (2026-12-15, import-speed design B) The Find screen's gate key, slot by slot, in the order update() builds it. The last
+// two are bulkFlags and openMenu on purpose: bulkClosedInPlace() and menuClosedInPlace() rewrite them by position.
+export const FIND_KEY_SLOTS = Object.freeze(['studies', 'query', 'running', 'confirmingId', 'confirmingSelected',
+  'confirmingRegion', 'editingSubject', 'editingFlags', 'exporting', 'importing', 'pendingImport', 'deletingStudies',
+  'flagsBusy', 'paramSelected', 'batch', 'findSort', 'findFilters', 'confirmingResegment', 'importProgress', 'bulkFlags',
+  'openMenu']);
+
+const PENDING_IMPORT_SLOT = FIND_KEY_SLOTS.indexOf('pendingImport');
+
+// True when the import prompt is the only thing that changed and no header menu is open: then update() redraws the bar
+// alone and keeps the table. Nothing in the table, its header menus or the flags popup reads pendingImport; an open menu
+// is placed against the table, which the bar's new height could leave a scrollbar's width off, so it rebuilds in full.
+export function barOnlyChange(key, lastKey, menuOpen) {
+  return !menuOpen && Array.isArray(key) && Array.isArray(lastKey) && key.length === lastKey.length
+    && key[PENDING_IMPORT_SLOT] !== lastKey[PENDING_IMPORT_SLOT]
+    && key.every((value, i) => i === PENDING_IMPORT_SLOT || value === lastKey[i]);
+}
+
 // The Find table's rows from a store snapshot: searched, filtered, then sorted (studies-table spec 2026-09-10,
 // section 6), so `visible` is in the order the table shows it and the bar's buttons act in. One computation for
 // update() and the export (bundle spec 4.2), so a bundle holds exactly the rows the person is looking at.
@@ -661,8 +681,13 @@ let importing = false;
 let pendingImport = null;
 let importButton = null;
 // (Plan 2026-12-12 Task 10; design section 3) The confirm's progress while it measures and writes the merged films,
-// `{ phase: 'measuring' | 'writing', done, total }`, else null. A NEW object at each step, listed in update()'s key
-// BEFORE bulkFlags (the key's last two slots are rewritten in place by position). Only confirmImport sets it.
+// `{ phase: 'measuring' | 'writing', done, total }`, else null. (2026-12-15, import-speed design A) Each step's count is
+// painted in place on the bar (paintImportCount), never by a rebuild: update()'s key holds only whether it is null,
+// BEFORE bulkFlags (the key's last two slots are rewritten in place by position), so the Find list is rebuilt when the
+// count appears or goes, not at each step. (2026-12-17, bundle transfer safety; plan ruling PR1) importBundleFrom sets
+// it too, as `{ phase: 'reading', done, total }` while the bundle is read (`total` null until the first event), under
+// the same rule: set with the lock, painted in place, cleared with the lock. Only importBundleFrom and confirmImport set
+// it, and their locks never overlap.
 let importProgress = null;
 // (2026-10-19, header filters; spec section 3.2) The column whose header menu is open, or null: one menu at a time.
 // Module scope like confirmingId and listed in update()'s key with it. `menuShows` is what the open menu was last
@@ -1014,13 +1039,16 @@ function askToResegment(ids) {
 //   its qc says landmark edits were committed, the old model (the prediction snapshot, else the stored result; a
 //   rejected read gives null) and the parsed file (null when the study names none or it is missing);
 // - handFilms: the file read whole and some hand level of it in the film's own region (handShown, the film as carrier),
-//   for a film that is not unsaved (final review M8-4: an unsaved film is skipped, so its levels are not "kept").
+//   for a film that is not unsaved (final review M8-4: an unsaved film is skipped, so its levels are not "kept") and
+//   was not saved with nothing placed;
+// - handEmpty (issue #81): a film saved with nothing placed that is not unsaved, whether its levels were never placed
+//   or were unchecked (an unchecked level is a hand level, but nothing of it is kept on the film).
 // The films are read one after another; once the prompt was withdrawn or replaced (its token no longer matches) the
 // count stops and its result is thrown away. A film deleted or re-added meanwhile is counted nowhere: its turn skips
 // it.
 async function countResegment(ids, token) {
   const ours = () => confirmingResegment !== null && confirmingResegment.token === token;
-  const counts = { total: ids.length, handFilms: 0, unsaved: 0, damaged: 0 };
+  const counts = { total: ids.length, handFilms: 0, unsaved: 0, damaged: 0, handEmpty: 0 };
   for (const id of ids) {
     if (!ours()) return;
     const study = getState().studies.find((item) => item.id === id);
@@ -1057,7 +1085,10 @@ async function countResegment(ids, token) {
       continue;
     }
     const shown = record ? handShown({ hand: handLevels(record), region: studyRegion(film), carrier: film }) : [];
-    if (shown.length > 0) counts.handFilms += 1;
+    // (Issue #81; reviews of 6e14d9d and 1ef9135) A film saved with nothing placed is named apart, first: the levels
+    // unchecked on it are hand levels, but nothing is placed on it to keep.
+    if (isHandEmpty(film)) counts.handEmpty += 1;
+    else if (shown.length > 0) counts.handFilms += 1;
   }
   if (!ours() || confirmingResegment.phase !== 'counting') return;
   confirmingResegment = { ...confirmingResegment, phase: 'ready', counts };
@@ -1144,15 +1175,26 @@ function ifFocusDropped(selector) {
 // second call cannot start a second export. The api's rejection is a display-ready sentence, toasted as is. The
 // closing repaint hands focus back to the button only when the in-flight repaint dropped it to <body> (a disabled
 // button cannot hold it); a person who moved on to the search box meanwhile keeps their caret.
+// (2026-12-17, bundle transfer safety, spec section 2) While it runs, a beforeunload listener refuses to close the window
+// and toasts `Wait for the export to finish.`, as confirmImport's holdClose does for the import, so a close cannot cut
+// the bundle off half-way. It is added right after `exporting` is set, before the first await, and removed in the
+// finally.
 export async function exportBundleTo(parentDir) {
   const live = getState();
   if (exporting || barBlocked(live)) return;
   const rows = rowsToExport(findRows(live).visible.filter((study) => study.source === 'real'), live.paramSelected);
   if (rows.length === 0) return;
+  // Electron cancels a close whose beforeunload is cancelled (see confirmImport's holdClose).
+  const holdExportClose = (event) => {
+    event.preventDefault();
+    event.returnValue = false;
+    showToast(`${WAIT_FOR_EXPORT}.`); // `Wait for the export to finish.`
+  };
   // (2026-11-16, the final review, M6) The locks are set inside the try: a subscriber throwing on the first repaint
   // must not leave flags refused for the session, and only this finally releases them.
   try {
     exporting = true;
+    window.addEventListener('beforeunload', holdExportClose);
     setFlagsBusy('export'); // flag edits are refused while the export runs; the same finally releases it
     refreshTable('[data-find-key="export-bundle"]');
     // (2026-11-16, the final review, I1) The lock stops new flag changes; a flag update still walking its films (or a
@@ -1160,10 +1202,14 @@ export async function exportBundleTo(parentDir) {
     await recordWritesSettled();
     const { name, entries } = planExport(rows, new Date());
     const result = await exportBundle({ parent: parentDir, name, entries, appVersion: appVersion() });
-    showToast(exportMessage(result));
+    // (2026-12-17, controller ruling R10) A folder that could not be renamed keeps ` (incomplete)` until the person
+    // renames it, and only this toast says so: it stays until clicked or replaced. Every other export toast is plain.
+    if (result?.renamed === false) showToast(exportMessage(result), { sticky: true });
+    else showToast(exportMessage(result));
   } catch (error) {
     showToast(error?.message || 'The export failed.');
   } finally {
+    window.removeEventListener('beforeunload', holdExportClose);
     exporting = false;
     setFlagsBusy(null);
     refreshTable(ifFocusDropped('[data-find-key="export-bundle"]'));
@@ -1287,12 +1333,23 @@ function unsavedIds(state, locals, keys, localHashes, { localRecords, localFacts
 // these rejects the whole import: a read that fails is damaged, or null, for that film alone. The prompt opens with
 // DEFAULT_IMPORT_OPTIONS. A run, a batch (Segment or Re-segment) or a bulk delete refuses the import (barBlocked), as
 // the button is disabled for them.
+// (2026-12-17, bundle transfer safety; plan ruling PR1, design call C7) From the lock on, the bar shows the read's count
+// (importProgress in its `reading` phase) in place of Segment and Re-segment: `Reading the bundle…` until the main
+// process's first bundle-read-progress event brings the total, then `Reading 120 of 2300…`, each event painted in place
+// (paintImportCount), never by a rebuild. The count is set before the flags lock, so that lock's one store notification
+// draws it; the finally clears it with `importing` before the lock is released, so that release's one notification
+// takes both away. The subscription is dropped the moment readBundle settles (and again in the finally), and an event is
+// painted only while readProgressApplies says the read's count is still up, so none can paint over the prompt or after
+// the toast. The count stays at the read's last event while the local films and records are read.
 export async function importBundleFrom(dir) {
   const state = getState();
   if (exporting || pendingImport || barBlocked(state)) return; // barBlocked holds `importing` (S25)
+  let stopReadCount = () => {};
   // (2026-11-16, the final review, M6) The locks are set inside the try, so only its finally can be the one to end them.
   try {
     importing = true;
+    // The read's count is set before the flags lock, so that lock's one store notification draws the bar with it (PR1).
+    importProgress = { phase: 'reading', done: 0, total: null };
     setFlagsBusy('import');
     confirmingSelected = null; confirmingRegion = null; confirmingResegment = null;
     confirmingId = null;
@@ -1300,7 +1357,14 @@ export async function importBundleFrom(dir) {
     // (2026-11-16, the final review, I1) Label-record writes in flight end before the local records are read for the
     // plan: a record read mid-write would be planned against a state about to change.
     await recordWritesSettled();
-    const bundle = await readBundle(dir);
+    // The callback takes one object, `{ done, total }`; the first event is `{ done: 0, total }` once the manifest
+    // validates, the last comes before readBundle's reply and none after it.
+    stopReadCount = onBundleReadProgress(({ done, total }) => {
+      if (!readProgressApplies(importProgress, importing)) return;
+      importProgress = { phase: 'reading', done, total };
+      paintImportCount();
+    });
+    const bundle = await readBundle(dir).finally(() => stopReadCount());
     const locals = state.studies.filter((study) => study.source === 'real');
     const keys = bundleKeys(bundle.entries);
     const localHashes = await readLocalHashes(locals, keys.names);
@@ -1327,7 +1391,11 @@ export async function importBundleFrom(dir) {
   } catch (error) {
     showToast(error?.message || 'The import failed.');
   } finally {
+    stopReadCount();
     importing = false;
+    // Before the lock's release, never after it: its one store notification takes the count and the lock away in one
+    // rebuild (PR1). Cleared after it, the count would rebuild the Find list a third time.
+    importProgress = null;
     setFlagsBusy(null);
     refreshTable(pendingImport ? '[data-find-key="import-cancel"]' : ifFocusDropped('[data-find-key="import-bundle"]'));
   }
@@ -1360,8 +1428,32 @@ const BACKUP_FAILED = 'its saved segmentation could not be read';
 const NOT_PLACED = 'its files could not be placed';
 const RESTORE_FAILED = 'its own stored result could not be put back';
 const IMPORT_STOPPED = 'The import stopped part-way. Import the bundle again to finish it.';
-// The least time between two redraws of the import's count (see confirmImport's progress).
-const PROGRESS_PAINT_MS = 200;
+
+// (2026-12-15, import-speed design A) The import's count as the bar shows it: `Writing 3 of 10…` in the write pass,
+// `Merging 3 of 10…` otherwise. buildFilterBar's import-progress group and paintImportCount both use it, so the two
+// never disagree. (2026-12-17, bundle transfer safety) While importBundleFrom reads the bundle, `Reading 120 of 2300…`,
+// and `Reading the bundle…` until the first event brings the total.
+export function importCountText({ phase, done, total }) {
+  if (phase === 'reading') return typeof total === 'number' ? `Reading ${done} of ${total}…` : 'Reading the bundle…';
+  return phase === 'writing' ? `Writing ${done} of ${total}…` : `Merging ${done} of ${total}…`;
+}
+
+// (2026-12-17, bundle transfer safety; plan ruling PR1) Whether a bundle-read-progress event may paint: only while an
+// import is in flight and the bar's count is still the read's. Once importBundleFrom has ended (its finally clears both)
+// or while confirmImport's count shows, an event is dropped. importBundleFrom also drops its subscription the moment the
+// read settles, so no event can paint over the prompt or after the toast.
+export function readProgressApplies(progress, importing) {
+  return importing === true && progress?.phase === 'reading';
+}
+
+// The import's count painted in place, with no rebuild. The node is looked up on every call and never kept, because any
+// rebuild or navigation replaces it; nothing happens while the Studies screen is not mounted or the bar shows no count
+// (a batch's progress takes its place). The batch's own progress group (`data-find-key="progress"`), which has the same
+// text class, is never touched.
+function paintImportCount() {
+  const node = mounted?.bar.querySelector('[data-find-key="import-progress"] .studies-progress-text');
+  if (node && importProgress !== null) node.textContent = importCountText(importProgress);
+}
 
 // The prompt's Import, exported for the smoke suite (PB7). (Plan 2026-12-12 Task 10; design section 4.8, P7, P19, P20,
 // PB4) In this order:
@@ -1419,23 +1511,22 @@ export async function confirmImport() {
     event.returnValue = false;
     showToast(`${REVIEW_IMPORTING}.`);
   };
-  // A new importProgress at every step; the bar is redrawn at most every PROGRESS_PAINT_MS and at each pass's last step,
-  // because each redraw rebuilds the whole Find list (2300 rows in the owner's library) and a pass of films that need
-  // no measuring call steps without yielding.
-  let paintedAt = 0;
+  // (2026-12-15, import-speed design A) The import's count at every step is painted in place (paintImportCount), never
+  // by refreshTable(): a rebuild redraws the whole Find list (2300 rows in the owner's library). The rule to keep:
+  // every assignment of a non-null importProgress is followed by a paintImportCount() call (at the start, where it was
+  // null, the rebuild draws it), and every change between null and non-null by a full rebuild (the start's
+  // notification, step 6's setState, the finally).
   const progress = (phase) => (done, total) => {
     importProgress = { phase, done, total };
-    const now = Date.now();
-    if (done < total && now - paintedAt < PROGRESS_PAINT_MS) return;
-    paintedAt = now;
-    refreshTable();
+    paintImportCount();
   };
   // (2026-11-16, the final review, M6) The locks are set inside the try, so only its finally can be the one to end them.
   try {
     importing = true;
+    // The first count is set before the flags lock, so that lock's one store notification draws the bar with it.
+    if (merges.length > 0) importProgress = { phase: 'measuring', done: 0, total: merges.length };
     setFlagsBusy('import');
     window.addEventListener('beforeunload', holdClose);
-    if (merges.length > 0) importProgress = { phase: 'measuring', done: 0, total: merges.length };
     refreshTable();
     // (2026-11-16, the final review, I1) A flag update still walking its films ends before the placement replaces any
     // record, so no older local record plus new flags can be written over a record the bundle has just placed.
@@ -1484,7 +1575,8 @@ export async function confirmImport() {
 
       const toWrite = merges.filter((item) => kept.has(item.id));
       importProgress = toWrite.length > 0 ? { phase: 'writing', done: 0, total: toWrite.length } : null;
-      refreshTable();
+      // In place, like each step. With nothing to write the count stays up until step 6's state change takes it away.
+      paintImportCount();
       const written = await writeMerges(toWrite, measured, {
         imageFacts: storedImageFacts, replaceLabelRecord, getState, held: editorHoldsEdits, onProgress: progress('writing'),
       });
@@ -2124,11 +2216,12 @@ export function render(state) {
     if (importProgress && !live.batch) {
       // (Plan 2026-12-12 Task 10; design section 3) The import's own count while it measures and writes the merged
       // films. No Stop: the import runs to its one state change (PB4), and the window refuses to close meanwhile.
-      const { phase, done, total } = importProgress;
+      // (2026-12-15) Each later step rewrites the text in place (paintImportCount). (2026-12-17, PR1) The same group
+      // shows importBundleFrom's read count, from its lock on, so Segment and Re-segment are not drawn while it reads.
+      // The read writes nothing, so it does not hold the window open.
       action = el('div', { class: 'studies-progress', 'data-find-key': 'import-progress' },
         el('span', { class: 'studies-progress-spinner', 'aria-hidden': 'true' }),
-        el('span', { class: 'studies-progress-text' },
-          phase === 'writing' ? `Writing ${done} of ${total}…` : `Merging ${done} of ${total}…`));
+        el('span', { class: 'studies-progress-text' }, importCountText(importProgress)));
     } else if (live.batch) {
       // Batch count plus live backend stages. Stop finishes the film in flight;
       // the sidebar can also cancel the current image and stop the batch.
@@ -2182,6 +2275,53 @@ export function render(state) {
     const buttonRect = button.getBoundingClientRect();
     list.style.left = `${Math.round(Math.max(0, Math.min(buttonRect.left - barRect.left, barRect.width - list.offsetWidth)))}px`;
     list.style.top = `${Math.round(buttonRect.bottom - barRect.top + 4)}px`;
+  }
+
+  // Focus snapshot, restored by data-find-key after the rebuild (screens/parameters.js does the
+  // same with data-param-key): a tick, a sort click, a menu's control or a keystroke's commit
+  // rebuilds the bar and the table, which drops keyboard focus to <body>. Only when focus is
+  // inside them -- a rebuild must never steal focus from the search box or the tab strip. An
+  // open SUBJECT editor keeps its caret too: a batch finishing mid-word must not move it, and the
+  // SUBJECT menu's box likewise, since each keystroke in it rebuilds the table.
+  // refreshTable() restores the row's delete controls, which carry no key, by its own selector.
+  // (2026-12-15, import-speed design B) Shared by update()'s full rebuild and its bar-only redraw.
+  function focusSnapshot() {
+    const active = document.activeElement;
+    const focusKey = (barHost.contains(active) || tableHost.contains(active)) ? active.getAttribute('data-find-key') : null;
+    if (focusKey === null) return null;
+    // (2026-11-16, study flags) The flags editor's box keeps its caret the same way.
+    const caret = (focusKey.startsWith('subject-input-') || focusKey === 'filter-subject-text'
+      || /^flags-.+-input$/.test(focusKey) || focusKey === 'bulk-flag-input')
+      && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+    // The header menu the focus was in, if any: when this rebuild closed it, focus goes back to its funnel (spec 3.2).
+    const menuColumn = active.closest('.studies-filter-menu')?.getAttribute('data-filter-menu') ?? null;
+    return { focusKey, caret, menuColumn };
+  }
+
+  function restoreFocus(snapshot) {
+    if (snapshot === null) return;
+    const { focusKey, caret, menuColumn } = snapshot;
+    // The control that was focused may be gone: clicking Segment replaces the button with the
+    // progress group, and the batch's end replaces the group with the button. Land on the other.
+    // The key is escaped: a header menu's keys carry stored values (a workspace path, a view typed by hand).
+    // (2026-11-16, study flags) A flag's row leaves the list when its last holder loses it: focus goes to the box.
+    // (2026-12-12, plan Task 8) Re-segment is replaced by the progress group as Segment is; Stop still lands on
+    // Segment. (Plan 2026-12-12 Task 10) The import prompt's controls keep their keys across each toggle's redraw;
+    // when the prompt itself is gone (Import pressed, the plan withdrawn), focus lands on Segment, the bar's action.
+    const fallback = {
+      segment: 'stop', stop: 'segment', resegment: 'stop', 'import-levels': 'segment', 'import-marks': 'segment',
+      'import-comments': 'segment', 'import-flags': 'segment', 'import-models': 'segment',
+      'import-conflict-newer': 'segment', 'import-conflict-library': 'segment', 'import-conflict-bundle': 'segment',
+    }[focusKey]
+      ?? (focusKey.startsWith('bulk-flag-') ? 'bulk-flag-input' : null);
+    const byKey = (host, k) => host.querySelector(`[data-find-key="${CSS.escape(k)}"]`);
+    const target = byKey(barHost, focusKey) ?? byKey(tableHost, focusKey)
+      ?? (fallback ? byKey(barHost, fallback) : null)
+      ?? (menuColumn ? byKey(tableHost, `filter-${menuColumn}`) : null);
+    if (target) {
+      target.focus();
+      if (caret && typeof target.setSelectionRange === 'function') target.setSelectionRange(caret[0], caret[1]);
+    }
   }
 
   let lastKey = null;
@@ -2277,6 +2417,7 @@ export function render(state) {
       if (importButton.textContent !== label) importButton.textContent = label;
     }
 
+    // The key's slots are named, in order, by FIND_KEY_SLOTS (2026-12-15, import-speed design B).
     // live.running is in the key so the table repaints when a run starts or ends: the row badge is
     // derived from it. confirmingId, confirmingSelected, confirmingRegion, editingSubject, editingFlags, bulkFlags, exporting, importing,
     // pendingImport and openMenu are module scope, not store state; listing them here is what lets a
@@ -2285,16 +2426,35 @@ export function render(state) {
     // findSort and findFilters are what the bar, the ticks, the header and its menus read
     // (2026-10-19: findFilters replaced the bar's location and status filters); deletingStudies is
     // what Delete and Export read: every store key this screen reads must be here, or it silently
-    // stops repainting for it. openMenu is the LAST entry on purpose (2026-10-19, final review; R16):
+    // stops repainting for it. openMenu is the LAST slot on purpose (2026-10-19, final review; R16):
     // menuClosedInPlace() below rewrites that one slot when an outside press closes the menu without a
     // rebuild. (2026-12-12, plan Task 8) confirmingResegment is module scope too, and sits BEFORE bulkFlags:
-    // bulkClosedInPlace() and menuClosedInPlace() rewrite the last two slots by position. (Plan 2026-12-12 Task 10)
-    // importProgress likewise, after confirmingResegment: a new object at each step of the import's count.
-    const key = [live.studies, live.query, live.running, confirmingId, confirmingSelected, confirmingRegion, editingSubject,
-      editingFlags, exporting, importing, pendingImport, live.deletingStudies, live.flagsBusy, live.paramSelected, live.batch,
-      live.findSort, live.findFilters, confirmingResegment, importProgress, bulkFlags, openMenu];
+    // bulkClosedInPlace() and menuClosedInPlace() rewrite the last two slots, bulkFlags and openMenu, by position, so
+    // they stay last. (Plan 2026-12-12 Task 10)
+    // importProgress likewise, after confirmingResegment, as `importProgress !== null` (2026-12-15, import-speed design
+    // A): the count itself is painted in place (paintImportCount), so a step of the import rebuilds nothing; only the
+    // count appearing or going does. A change to pendingImport alone, with no header menu open (barOnlyChange: an
+    // option ticked, the prompt's own repaint, Cancel), redraws only the bar and keeps the table (design B).
+    const values = {
+      studies: live.studies, query: live.query, running: live.running, confirmingId, confirmingSelected, confirmingRegion,
+      editingSubject, editingFlags, exporting, importing, pendingImport, deletingStudies: live.deletingStudies,
+      flagsBusy: live.flagsBusy, paramSelected: live.paramSelected, batch: live.batch, findSort: live.findSort,
+      findFilters: live.findFilters, confirmingResegment, importProgress: importProgress !== null, bulkFlags, openMenu,
+    };
+    const key = FIND_KEY_SLOTS.map((name) => values[name]);
     if (sameKey(key, lastKey)) return;
+    const barOnly = barOnlyChange(key, lastKey, openMenu !== null);
     lastKey = key;
+    if (barOnly) {
+      // The bar alone: the table node, its scroll position, its listeners and any open flags editor (flagsPopup, which
+      // the kept table still owns) stay as they are.
+      const focus = focusSnapshot();
+      mount(barHost, buildFilterBar(live, visible));
+      restoreFocus(focus);
+      placeFlagsPopup();
+      placeBulkFlags();
+      return;
+    }
     // The summary always describes the whole library, not the filtered view, and counts with
     // exactly the rule buildRow badges (data/find.js summaryCounts): UNSEGMENTED is every film shown
     // as Unsegmented, Processing (the running film and, 2026-10-01, the films waiting in the batch)
@@ -2307,21 +2467,8 @@ export function render(state) {
     const emptyKind = activeColumns(filters).length > 0 ? 'filters' : (query !== '' ? 'search' : null);
     const shown = options ?? findFilterOptions(studies, filters);
 
-    // Focus snapshot, restored by data-find-key after the rebuild (screens/parameters.js does the
-    // same with data-param-key): a tick, a sort click, a menu's control or a keystroke's commit
-    // rebuilds the bar and the table, which drops keyboard focus to <body>. Only when focus is
-    // inside them -- a rebuild must never steal focus from the search box or the tab strip. An
-    // open SUBJECT editor keeps its caret too: a batch finishing mid-word must not move it, and the
-    // SUBJECT menu's box likewise, since each keystroke in it rebuilds the table.
-    // refreshTable() restores the row's delete controls, which carry no key, by its own selector.
-    const active = document.activeElement;
-    const focusKey = (barHost.contains(active) || tableHost.contains(active)) ? active.getAttribute('data-find-key') : null;
-    // (2026-11-16, study flags) The flags editor's box keeps its caret the same way.
-    const caret = focusKey !== null && (focusKey.startsWith('subject-input-') || focusKey === 'filter-subject-text'
-      || /^flags-.+-input$/.test(focusKey) || focusKey === 'bulk-flag-input')
-      && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
-    // The header menu the focus was in, if any: when this rebuild closed it, focus goes back to its funnel (spec 3.2).
-    const menuColumn = focusKey !== null ? active.closest('.studies-filter-menu')?.getAttribute('data-filter-menu') ?? null : null;
+    // Focus snapshot (focusSnapshot above), restored by data-find-key after the rebuild.
+    const focus = focusSnapshot();
     mount(barHost, buildFilterBar(live, visible));
     flagsPopup = null;
     // (2026-11-16, the final review, M1) .studies-table is the sideways scroll container and the rebuild replaces it, so
@@ -2338,29 +2485,7 @@ export function render(state) {
     if (openMenu !== null) placeMenu(tableHost, buildMenu(openMenu, live, filters, shown), openMenu);
     listenOutside(openMenu !== null);
     listenBulk(bulkFlags !== null);
-    if (focusKey !== null) {
-      // The control that was focused may be gone: clicking Segment replaces the button with the
-      // progress group, and the batch's end replaces the group with the button. Land on the other.
-      // The key is escaped: a header menu's keys carry stored values (a workspace path, a view typed by hand).
-      // (2026-11-16, study flags) A flag's row leaves the list when its last holder loses it: focus goes to the box.
-      // (2026-12-12, plan Task 8) Re-segment is replaced by the progress group as Segment is; Stop still lands on
-      // Segment. (Plan 2026-12-12 Task 10) The import prompt's controls keep their keys across each toggle's redraw;
-      // when the prompt itself is gone (Import pressed, the plan withdrawn), focus lands on Segment, the bar's action.
-      const fallback = {
-        segment: 'stop', stop: 'segment', resegment: 'stop', 'import-levels': 'segment', 'import-marks': 'segment',
-        'import-comments': 'segment', 'import-flags': 'segment', 'import-models': 'segment',
-        'import-conflict-newer': 'segment', 'import-conflict-library': 'segment', 'import-conflict-bundle': 'segment',
-      }[focusKey]
-        ?? (focusKey.startsWith('bulk-flag-') ? 'bulk-flag-input' : null);
-      const byKey = (host, k) => host.querySelector(`[data-find-key="${CSS.escape(k)}"]`);
-      const target = byKey(barHost, focusKey) ?? byKey(tableHost, focusKey)
-        ?? (fallback ? byKey(barHost, fallback) : null)
-        ?? (menuColumn ? byKey(tableHost, `filter-${menuColumn}`) : null);
-      if (target) {
-        target.focus();
-        if (caret && typeof target.setSelectionRange === 'function') target.setSelectionRange(caret[0], caret[1]);
-      }
-    }
+    restoreFocus(focus);
     placeFlagsPopup();
     placeBulkFlags();
   }
