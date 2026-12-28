@@ -1,49 +1,67 @@
 # Spine Contour
 
+**2026-12-28 release 1.11.1 (PR #103, starting weights for the Cervical landmarks and Region detector training targets;
+release PR open, not merged):** branch `ccr-88de433a-g0oqe2` restarted from `main` @ `3bc1a38` (v1.11.0), with PR #103's
+single commit `9eb71b1` (from `mjayasur/Spine-Contour-region-research` `training-starting-weights`) merged in unchanged
+by a merge commit, then `4fe2e28` and the 1.11.1 release commit. PR #103 adds
+`backend/weights/cervical_anatomical_hrnet.pt` (`656e5417…`, 166 MB) and `backend/weights/crop_detector.pt`
+(`b3424191…`, 20 MB) in Git LFS, the checksums 1.11.0's `backend/finetune/base_models.json` already named, gives both
+entries a download URL, and rewords README's training step 2; no code changes. Neither file ships in an installer
+(`extraResources` takes only `.py` and `.json` from `backend/`; a packaged app has no `bundledWeights`). `4fe2e28` pins
+the two URLs to the `v1.11.1` tag instead of `main` (a download is kept only when it matches its sha256, so `main`'s
+copy changing would break every installed copy's download), as the other three pin `v1.9.1`. Read without torch (inert
+stubs, nothing executed): all 294 conv weights of the shipped cervical graph (`2147a42b…`, since 1.9.1) equal the
+checkpoint's up to a per-channel scale (the folded batch-norm) and none of 1.9.0's; the file is a slim copy (`model`,
+`keypoints`, `epoch` 16, `config`), which is why its hash is not the sidecar's `5222c134…`. The detector checkpoint's 96
+folded Conv+BN pairs match the shipped `crop_detector.onnx` (`13bd5859…`, since 1.9.0) to a relative 1.2e-7. PR #103's
+Windows check passed; its macOS job never got a runner (0 steps, cancelled). Unit 1620/1620 (no desktop change). Not run
+here: backend pytest (no torch), a download or a training run of either model through the app, the smoke suites,
+anything on real films. A tuned region detector is recorded in no stored result (1.11.0's known issue, reachable now).
+Merging the release PR to `main` with a merge commit publishes v1.11.1 and marks PR #103 merged.
+
 **2026-12-21 release 1.11.0 (model training in beta, HRNet-only lumbar reading with estimates, Next / Previous and
-Hand-placed, faster and safer bundles; release PR open, not merged):** branch `claude/release-1.11.0` (worktree
-`.claude/worktrees/combined-release`) from the local test branch `test/combined-release`, off `main` @ `f9d7179`
-(v1.10.0). It holds, in order: (1) `claude/import-speed` to `0604a5e`, the import and export work planned as 1.10.1 and
-never released under that number: measuring calls over `node:http`, the progress text painted in place and a bar-only
-redraw of the Find list (plan `docs/superpowers/plans/2026-12-15-import-speed.md`), then the `(incomplete)` working
-folder, the export's close guard, `missing from the bundle folder` and the read count (plan
-`docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md`; rulings and gate counts in each plan's `## Ledger`).
-(2) Michael's three open pull requests, by merge commits: PR #97 (head `5cbc190`, merged as `aaa5028`), which removes
-the vertebral U-Net, keeps an HRNet level only when its mean corner heatmap peak is at least 0.25
-(`HRNET_VISIBLE_PEAK`), reads the whole film again when a crop shows one level or none, and shows ≈ estimates
-(`renderer/data/estimates.js`); PR #96 (head `5dccb8c`, merged as `2cd61a7`), the beta **Model training** tab
-(`renderer/screens/training.js`, `renderer/data/training.js`, `training-manager.cjs`, `backend/finetune/`,
-`backend/model_overrides.py`); PR #98 (head `6f602e0`, merged as `6903901`), Next / Previous over the order the list had
-when the film opened, and the study's `handEmpty` key. (3) Fixes from the owner's test: `6e14d9d`, `1ef9135`, `0acb7ea`
-(Segment leaves a film saved with nothing placed alone, a queued one too; Re-segment names it first) and `82b3d89` (an
-import toast names five films already in the library; a toast is at most half the window high). **`hrnet.onnx` must have
-two outputs, `output` and `peaks`**: run `python tools/export_onnx.py` again before a source launch or the backend
-tests, or every lumbar film fails with `not enough values to unpack (expected 2, got 1)`; a lumbar model tuned by PR #96
-before `5dccb8c` fails the same way. Counts at `82b3d89` plus the version bump, on a Windows workstation from source:
-unit 1620/1620; backend 731 passed, 3 skipped. At `6903901`, not repeated since (the later fixes change no backend
-code): `verify_onnx` 7 graphs on the CPU, its GPU comparison on an RTX 4070 (Intel UHD 770 fails the unchanged cervical
-graph's `zeros` case, as before); on 10 real films the same lumbar levels as 1.10.0. Smoke: landing 16/16, parameters
-87/87, studies 309/309, reviewer 180/180, workspace 100/100, parity 15/15, gate1 25/25, gate2 26/26, chip 20/20, chord
-28/28, femoral-confidence 16/16 then 5/5, disc-heights 13/13, partial-segmentation 8/8, accuracy 17/17, persist 46/46
-then 60/60, region-change 16/16, levels dom 202/202, resegment 35/35, bundle a 19, b 24, c 38, d 51, e 9, f 46, g 15
-(all of them), processing 15/15, flags-scale 35/35 on a fresh re-run (32/35 first: EPERM renaming label files the suite
-was reading). Unchanged from earlier versions: studies after parameters 305/309, seeding 34/36, gate3 25/26, global-sva
-stops after 2 of 21, onnx-localizer 9/10. The owner's test (2026-12-18 and 19, a copy of
-their library, source launch, RTX 4070): a 735-film bundle (125 merged, 610 already there); the add-on installed, cut
-short once, then Reinstall; a 16-epoch lumbar run on 641 ticked films (454 trained, 113 held out, 74 skipped; held-out
-point error 4.77% to 4.04%); 2175 films re-segmented with it, 428 of 662 reviewed films kept the mark and 234 lost it
-(181 last read by older models, 53 from the tuning). Known and shipped: a whole-film reading with more levels can replace
-a crop that had S1 and lose S1; issue #99 (an add-on install cut short reads as installed until Reinstall); issue #100
-(outside edit mode the shading stays the model's outline after a hand edit); a model switch is refused only while a
-`/predict` is in flight, so not between a batch's films or during an import; the GPU check covers the bundled graphs
-only; the rest in `docs/releases/1.11.0.md`. **Not run:** a
-packaged build or installer (PR #96's author ticked `Packaged build testing` and `Windows, Linux and NVIDIA testing` for
-the tab; this gate did neither), macOS, the smoke suites on a GPU, `smoke-cervical`, `smoke-segmental`,
-`smoke-calibration`, `smoke-manual-calibration`, `smoke-real-full-spine`, the film phase of `smoke-levels` and
-`measurefail` of `smoke-persist`, a clean first add-on install, `Download starting weights`, an export into a
-cloud-synced folder, a 1.11.0 library opened in 1.10.0; the import timings (22.6 s for 562 merges, 13.5 s for 384) are
-from `0abda07`, before the pull requests. The release PR's own checks are the combined tree's first CI run. Merging the
-release PR to `main` with a merge commit publishes v1.11.0 and marks PRs #96, #97 and #98 merged.
+Hand-placed, faster and safer bundles; RELEASED as v1.11.0: PR #101, merge `3bc1a38`):** branch `claude/release-1.11.0`
+(worktree `.claude/worktrees/combined-release`) from the local test branch `test/combined-release`, off `main` @
+`f9d7179` (v1.10.0). It holds, in order: (1) `claude/import-speed` to `0604a5e`, the import and export work planned as
+1.10.1 and never released under that number: measuring calls over `node:http`, the progress text painted in place and a
+bar-only redraw of the Find list (plan `docs/superpowers/plans/2026-12-15-import-speed.md`), then the `(incomplete)`
+working folder, the export's close guard, `missing from the bundle folder` and the read count (plan
+`docs/superpowers/plans/2026-12-17-bundle-transfer-safety.md`; rulings and gate counts in each plan's `## Ledger`). (2)
+Michael's three open pull requests, by merge commits: PR #97 (head `5cbc190`, merged as `aaa5028`), which removes the
+vertebral U-Net, keeps an HRNet level only when its mean corner heatmap peak is at least 0.25 (`HRNET_VISIBLE_PEAK`),
+reads the whole film again when a crop shows one level or none, and shows ≈ estimates (`renderer/data/estimates.js`); PR
+#96 (head `5dccb8c`, merged as `2cd61a7`), the beta **Model training** tab (`renderer/screens/training.js`,
+`renderer/data/training.js`, `training-manager.cjs`, `backend/finetune/`, `backend/model_overrides.py`); PR #98 (head
+`6f602e0`, merged as `6903901`), Next / Previous over the order the list had when the film opened, and the study's
+`handEmpty` key. (3) Fixes from the owner's test: `6e14d9d`, `1ef9135`, `0acb7ea` (Segment leaves a film saved with
+nothing placed alone, a queued one too; Re-segment names it first) and `82b3d89` (an import toast names five films
+already in the library; a toast is at most half the window high). **`hrnet.onnx` must have two outputs, `output` and
+`peaks`**: run `python tools/export_onnx.py` again before a source launch or the backend tests, or every lumbar film
+fails with `not enough values to unpack (expected 2, got 1)`; a lumbar model tuned by PR #96 before `5dccb8c` fails the
+same way. Counts at `82b3d89` plus the version bump, on a Windows workstation from source: unit 1620/1620; backend 731
+passed, 3 skipped. At `6903901`, not repeated since (the later fixes change no backend code): `verify_onnx` 7 graphs on
+the CPU, its GPU comparison on an RTX 4070 (Intel UHD 770 fails the unchanged cervical graph's `zeros` case, as before);
+on 10 real films the same lumbar levels as 1.10.0. Smoke: landing 16/16, parameters 87/87, studies 309/309, reviewer
+180/180, workspace 100/100, parity 15/15, gate1 25/25, gate2 26/26, chip 20/20, chord 28/28, femoral-confidence 16/16
+then 5/5, disc-heights 13/13, partial-segmentation 8/8, accuracy 17/17, persist 46/46 then 60/60, region-change 16/16,
+levels dom 202/202, resegment 35/35, bundle a 19, b 24, c 38, d 51, e 9, f 46, g 15 (all of them), processing 15/15,
+flags-scale 35/35 on a fresh re-run (32/35 first: EPERM renaming label files the suite was reading). Unchanged from
+earlier versions: studies after parameters 305/309, seeding 34/36, gate3 25/26, global-sva stops after 2 of 21,
+onnx-localizer 9/10. The owner's test (2026-12-18 and 19, a copy of their library, source launch, RTX 4070): a 735-film
+bundle (125 merged, 610 already there); the add-on installed, cut short once, then Reinstall; a 16-epoch lumbar run on
+641 ticked films (454 trained, 113 held out, 74 skipped; held-out point error 4.77% to 4.04%); 2175 films re-segmented
+with it, 428 of 662 reviewed films kept the mark and 234 lost it (181 last read by older models, 53 from the tuning).
+Known and shipped: a whole-film reading with more levels can replace a crop that had S1 and lose S1; issue #99 (an
+add-on install cut short reads as installed until Reinstall); issue #100 (outside edit mode the shading stays the
+model's outline after a hand edit); a model switch is refused only while a `/predict` is in flight, so not between a
+batch's films or during an import; the GPU check covers the bundled graphs only; the rest in `docs/releases/1.11.0.md`.
+**Not run:** a packaged build or installer (PR #96's author ticked `Packaged build testing` and `Windows, Linux and
+NVIDIA testing` for the tab; this gate did neither), macOS, the smoke suites on a GPU, `smoke-cervical`,
+`smoke-segmental`, `smoke-calibration`, `smoke-manual-calibration`, `smoke-real-full-spine`, the film phase of
+`smoke-levels` and `measurefail` of `smoke-persist`, a clean first add-on install, `Download starting weights`, an
+export into a cloud-synced folder, a 1.11.0 library opened in 1.10.0; the import timings (22.6 s for 562 merges, 13.5 s
+for 384) are from `0abda07`, before the pull requests. The release PR's own checks are the combined tree's first CI run.
+Merging the release PR to `main` with a merge commit publishes v1.11.0 and marks PRs #96, #97 and #98 merged.
 
 **2026-12-14 release 1.10.0 (hand work survives re-runs and imports; RELEASED as v1.10.0: PR #95, merge
 `f9d7179`):** branch `claude/hand-work-reruns` (worktree `.claude/worktrees/hand-work-reruns`) off `main` @ `34b2ffa`
