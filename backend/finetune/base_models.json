@@ -21,12 +21,12 @@
     "file": "cervical_anatomical_hrnet.pt",
     "sha256": "656e54178d3be8929104147021c5c58b12c89e56ea7549bf8de9d5bd5b6aee24",
     "megabytes": 158,
-    "url": null
+    "url": "https://media.githubusercontent.com/media/Feches/Spine-Contour/main/backend/weights/cervical_anatomical_hrnet.pt"
   },
   "region": {
     "file": "crop_detector.pt",
     "sha256": "b3424191cf59d5b21d4aa8710c7837bcc43e8339fe6c5b3807040e6577f4dcf8",
     "megabytes": 19,
-    "url": null
+    "url": "https://media.githubusercontent.com/media/Feches/Spine-Contour/main/backend/weights/crop_detector.pt"
   }
 }
