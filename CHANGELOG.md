@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.11.1
+
+- **Starting weights for Cervical landmarks and Region detector (PR #103).** The Model training tab (beta) can now
+  download them, so all five models can be trained. They are the weights of the cervical HRNet and the region detector
+  the app already ships: no bundled model changes, and a film reads as in 1.11.0. Neither model has been trained in the
+  app in any recorded test, and a tuned region detector, which routes every Auto detect film, is recorded in no stored
+  result.
+- The two downloads come from the `v1.11.1` tag, as the other three come from `v1.9.1`, rather than from `main`.
+
+[Release notes](docs/releases/1.11.1.md)
+
 ## 1.11.0
 
 - **Model training, in beta (PR #96).** A new **Model training** tab, between Image calibration and Settings in the

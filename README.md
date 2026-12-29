@@ -285,8 +285,7 @@ See [inference implementation and validation](docs/onnx-inference.md).
 and sets which model the app measures with. Training is in beta; use it at your own risk.
 
 1. **Install the training add-on** once. It downloads PyTorch (roughly 1 to 5 GB) into the app's data folder.
-2. Choose the model: Lumbar landmarks, S1 endplate or Femoral heads. Cervical landmarks and Region detector are listed
-   but their starting weights are not published yet. **Download starting weights** fetches the others.
+2. Choose a model and click **Download starting weights** if prompted.
 3. Choose the films. Every listed film starts ticked, whether you have reviewed it or not: untick the ones you have not
    checked. At least three are needed.
 4. Start the run. Some films are held out and score the model after each epoch.
